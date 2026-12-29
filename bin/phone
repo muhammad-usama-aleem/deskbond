@@ -5,7 +5,7 @@ set -uo pipefail
 
 CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/deskbond"
 CONF="$CONF_DIR/phone.env"
-PHONE_IP=""; PHONE_BT_MAC=""; ADB_PORT=5555
+PHONE_IP=""; PHONE_BT_MAC=""; ADB_PORT=5555; PHONE_SERIAL=""  # the serial is phone-mirror's
 [ -f "$CONF" ] && . "$CONF"
 
 ADB="$(command -v adb || true)"
@@ -16,7 +16,7 @@ die() { echo "phone: $*" >&2; exit 1; }
 
 save_conf() {
   mkdir -p "$CONF_DIR"
-  printf 'PHONE_IP=%q\nPHONE_BT_MAC=%q\nADB_PORT=%q\n' "$PHONE_IP" "$PHONE_BT_MAC" "$ADB_PORT" > "$CONF"
+  printf 'PHONE_IP=%q\nPHONE_BT_MAC=%q\nADB_PORT=%q\nPHONE_SERIAL=%q\n' "$PHONE_IP" "$PHONE_BT_MAC" "$ADB_PORT" "$PHONE_SERIAL" > "$CONF"
 }
 
 usb_serial() { "$ADB" devices | awk 'NR>1 && $2=="device" && $1 !~ /:/ {print $1; exit}'; }

@@ -26,9 +26,10 @@ while time.time() < start + 20:  # until the service has reported after our chan
     time.sleep(0.3)
 else: print("Deskbond's service didn't answer: some looks may still be on")
 PY
-  if [ -n "$PEER" ]; then h=$(/usr/bin/python3 -I "$ROOT/hub/config.py" ssh_host); [ -z "$h" ] || ssh -o ConnectTimeout=10 "$h" "rm -rf .local/share/deskbond .cache/clipsync${PURGE:+ .config/deskbond}" || echo "Couldn't reach the other laptop"; fi
+  if [ -n "$PEER" ]; then h=$(/usr/bin/python3 -I "$ROOT/hub/config.py" ssh_host); [ -z "$h" ] || ssh -o ConnectTimeout=10 "$h" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$(id -u)/bus .local/share/deskbond/bin/captions-shortcut off; rm -rf .local/share/deskbond .cache/clipsync${PURGE:+ .config/deskbond}" || echo "Couldn't reach the other laptop"; fi
 fi
 systemctl --user disable -q --now deskbond.service deskbond-clipsync.service 2>/dev/null || true
+[ ! -x "$ROOT/bin/captions-shortcut" ] || "$ROOT/bin/captions-shortcut" off || true
 rm -f "$CONF"/systemd/user/deskbond{,-clipsync}.service "$DATA"/applications/{deskbond-,local.deskbond.}*.desktop "$CONF/autostart/local.deskbond.Phone.desktop" "$D/extras-catalog.json"
 systemctl --user daemon-reload || true; systemctl --user reset-failed "deskbond*" 2>/dev/null || true
 for a in island look spotlight startup widgets; do rm -rf "${DATA:?}/gnome-shell/extensions/$a@deskbond"; done

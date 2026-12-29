@@ -18,6 +18,7 @@ if [ "${1:-}" = --other-laptop ]; then  # run by the main laptop's installer, on
   for p in "${PARTS[@]}"; do copy "$SRC/$p" "$ROOT/$p"; done
   mkdir -p "$CONF/deskbond"; cp "$SRC/config.json" "$CONF/deskbond/config.json"
   missing=(); for p in python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-gst-plugins-base-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-x xinput x11-xserver-utils pulseaudio-utils; do dpkg-query -W -f='${Status}' $p 2>/dev/null | grep -q "ok installed" || missing+=($p); done
+  [ ! -f "$SRC/captions" ] || DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/user/$(id -u)/bus} "$ROOT/bin/captions-shortcut" on || say "Couldn't set the captions shortcut on the other laptop"
   [ ${#missing[@]} = 0 ] || say "On the other laptop, also run: sudo apt install ${missing[*]}"
   exit 0
 fi
@@ -91,15 +92,16 @@ if [ -n "$CAPTIONS" ]; then
   "$ROOT/hub/venv/bin/pip" install -q "faster-whisper>=1.2,<2" nvidia-cublas-cu12 "nvidia-cudnn-cu12>=9,<10"
   "$ROOT/hub/venv/bin/python" -c 'from faster_whisper import download_model; download_model("large-v3")'
 fi
+[ ! -d "$ROOT/hub/venv" ] || { "$ROOT/bin/captions-shortcut" on; touch "$ROOT/captions"; }
 
 # ---- the other laptop ----
 if [ -n "$host" ] && [ -z "$NOPEER" ]; then
   say "Installing on $name…"
   if T=$(ssh -o ConnectTimeout=10 "$host" 'mktemp -d'); then
-    tar -C "$SRC" -c --exclude=__pycache__ install.sh applications "${PARTS[@]}" -C "$ROOT" --transform 's/^other\.json$/config.json/' other.json | ssh "$host" "tar -x -C '$T' && bash '$T/install.sh' --other-laptop; s=\$?; rm -rf '$T'; exit \$s"
+    tar -C "$SRC" -c --exclude=__pycache__ install.sh applications "${PARTS[@]}" -C "$ROOT" --transform 's/^other\.json$/config.json/' other.json $([ ! -f "$ROOT/captions" ] || echo captions) | ssh "$host" "tar -x -C '$T' && bash '$T/install.sh' --other-laptop; s=\$?; rm -rf '$T'; exit \$s"
   else say "Couldn't reach $name over ssh (try: ssh $host). Run this again once that works."; fi
 fi
-rm -f "$ROOT/other.json"
+rm -f "$ROOT/other.json" "$ROOT/captions"
 
 systemctl --user daemon-reload; systemctl --user enable -q deskbond.service; systemctl --user restart deskbond.service
 if [ -n "$host" ]; then systemctl --user enable -q deskbond-clipsync.service; systemctl --user restart deskbond-clipsync.service

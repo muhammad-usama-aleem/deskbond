@@ -1,0 +1,21 @@
+#!/bin/bash
+# captions-shortcut on|off: Ctrl+Alt+C switches live captions on this laptop. Used by install.sh and uninstall.sh.
+/usr/bin/python3 -I - "$1" "$(dirname "$(dirname "$(readlink -f "$0")")")/hub/extras.py" <<'PY'
+import sys
+from gi.repository import Gio
+BASE = "org.gnome.settings-daemon.plugins.media-keys"
+PATH = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/deskbond-captions/"
+keys, one = Gio.Settings.new(BASE), Gio.Settings.new_with_path(BASE + ".custom-keybinding", PATH)
+paths = [p for p in keys.get_strv("custom-keybindings") if p != PATH]
+if sys.argv[1] == "on":
+    paths.append(PATH)
+    one.set_string("name", "Live captions on/off (Deskbond)")
+    one.set_string("command", f"/usr/bin/python3 -I {sys.argv[2]} captions toggle")
+    if not one.get_string("binding"):  # someone may have picked another one in Settings
+        one.set_string("binding", "<Control><Alt>c")
+else:
+    for k in ("name", "command", "binding"):
+        one.reset(k)
+keys.set_strv("custom-keybindings", paths)
+Gio.Settings.sync()
+PY
