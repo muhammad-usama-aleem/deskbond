@@ -35,6 +35,8 @@ BLOCKED = (f"{OURS}: Quick Look is off in Deskflow's Extras window.\n[D-BUS Serv
            f"Exec=/usr/bin/python3 -I {os.path.join(HERE, 'quicklook_off.py')}\n")
 DBUS = ("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus")
 
+NEEDS = "Needs the {} add-on (link in Deskbond's README). Just installed it? Press Alt+F2, type r and press Enter"
+
 # ---- touchpad gestures ----
 GESTURES = "x11gestures@joseexposito.github.io"
 GESTURE_SCHEMA = "org.gnome.shell.extensions.x11gestures"
@@ -151,7 +153,7 @@ class QuickLook:
 
 class GestureAddOn(desktop.AddOn):
     uuid, name = GESTURES, "touchpad gestures"
-    missing = "One step left: press Alt+F2, type r and press Enter, so GNOME finds the X11 Gestures add-on"
+    missing = NEEDS.format("X11 Gestures")
 
 
 def daemon_running(path=PROC_UNIX):
@@ -231,12 +233,12 @@ class Gestures:
 
 class GenieAddOn(desktop.AddOn):
     uuid, name = GENIE, "genie minimize"
-    missing = "One step left: press Alt+F2, type r and press Enter, so GNOME finds the genie add-on"
+    missing = NEEDS.format("magic lamp")
 
 
 class WobblyAddOn(desktop.AddOn):
     uuid, name = WOBBLY, "wobbly windows"
-    missing = "One step left: press Alt+F2, type r and press Enter, so GNOME finds the wobbly add-on"
+    missing = NEEDS.format("wobbly windows")
 
 
 class WindowEffects:

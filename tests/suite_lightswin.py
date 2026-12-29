@@ -15,7 +15,7 @@ def run():
 
     def press(x, y):  # moving onto it first, as a hand does (suite.py's click asks the Island, which may be off)
         move(x - 6, y - 4); time.sleep(0.08); move(x, y); time.sleep(0.12); xdo("click", 1)
-    def kb(): return open(KB).read().split()
+    def kb(): return (open(KB).read() or time.sleep(0.05) or open(KB).read()).split()  # empty: caught while being written
     def probe():
         try: return json.load(open(PROBE))
         except (OSError, ValueError): return {}
@@ -180,7 +180,7 @@ def run():
     check("no music effect: nothing listens", not tone_running())
     tap("effect:pulse")
     seen = set()
-    for _ in range(30): time.sleep(0.1); seen.add(kb()[0])
+    for _ in range(30): time.sleep(0.1); seen.update(kb()[:1])
     check("Pulse: the recorder starts and the keyboard throbs with the beat", tone_running() and len(seen) >= 5, sorted(seen)[:6])
     tap("effect:spectrum")
     lv = lambda c: max(int(c[i:i + 2], 16) for i in (0, 2, 4))

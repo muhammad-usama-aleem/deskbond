@@ -11,13 +11,13 @@ set -euo pipefail
 SRC=$(dirname "$(readlink -f "$0")"); DATA=${XDG_DATA_HOME:-$HOME/.local/share}; CONF=${XDG_CONFIG_HOME:-$HOME/.config}
 ROOT=$HOME/.local/share/deskbond; EXT=$DATA/gnome-shell/extensions; UNITS=$CONF/systemd/user; APPS=$DATA/applications
 PARTS=(hub clipsync second-screen phone bin); ADDONS=(island look spotlight startup widgets)
-SERVER=org.deskflow.deskflow; say() { printf '%s\n' "$*"; }; die() { say "$*" >&2; exit 1; }
+SERVER=org.deskflow.deskflow; say() { printf '%s\n' "$@"; }; die() { say "$*" >&2; exit 1; }
 copy() { rm -rf "$2.new"; mkdir -p "$(dirname "$2")"; cp -r "$1" "$2.new"; rm -rf "$2"; mv "$2.new" "$2"; }
 
 if [ "${1:-}" = --other-laptop ]; then  # run by the main laptop's installer, on the other one
   for p in "${PARTS[@]}"; do copy "$SRC/$p" "$ROOT/$p"; done
   mkdir -p "$CONF/deskbond"; cp "$SRC/config.json" "$CONF/deskbond/config.json"
-  missing=(); for p in python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-gst-plugins-base-1.0 gstreamer1.0-plugins-good gstreamer1.0-x xinput x11-xserver-utils pulseaudio-utils; do dpkg-query -W -f='${Status}' $p 2>/dev/null | grep -q "ok installed" || missing+=($p); done
+  missing=(); for p in python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-gst-plugins-base-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-x xinput x11-xserver-utils pulseaudio-utils; do dpkg-query -W -f='${Status}' $p 2>/dev/null | grep -q "ok installed" || missing+=($p); done
   [ ${#missing[@]} = 0 ] || say "On the other laptop, also run: sudo apt install ${missing[*]}"
   exit 0
 fi
@@ -34,7 +34,7 @@ command -v gnome-shell >/dev/null || die "Deskbond needs GNOME (made for GNOME 4
 V=$(gnome-shell --version | grep -oE '[0-9]+' | head -1); [ "$V" = 46 ] || die "Deskbond's add-ons are for GNOME 46; this is GNOME $V."
 [ "${XDG_SESSION_TYPE:-x11}" != wayland ] || die "Deskbond needs an X11 session: on the login screen, pick your name, then the gear, then “Ubuntu on Xorg”."
 missing=(); for p in python3-gi python3-gi-cairo python3-pil gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-wnck-3.0 gir1.2-gst-plugins-base-1.0 \
-  gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-x ffmpeg xinput x11-xserver-utils pulseaudio-utils libnotify-bin netcat-openbsd openssh-client; do
+  gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav gstreamer1.0-x gstreamer1.0-gl gstreamer1.0-gtk3 ffmpeg xinput x11-xserver-utils pulseaudio-utils libnotify-bin netcat-openbsd openssh-client; do
   dpkg-query -W -f='${Status}' $p 2>/dev/null | grep -q "ok installed" || missing+=($p); done
 [ ${#missing[@]} = 0 ] || die "First run: sudo apt install ${missing[*]}"
 [ -d "$HOME/.var/app/$SERVER" ] || say "Note: Deskflow (Flatpak, $SERVER) isn't set up here yet. Sharing the mouse and Deskbond's switches window need it."

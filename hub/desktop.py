@@ -694,6 +694,7 @@ class AddOn:
         self.desktop = desktop
         self.on = None  # None until the first apply
         self.sub = self.name_watch = None
+        self.unreachable = False
         self.status = ok()
 
     def info(self):
@@ -717,12 +718,15 @@ class AddOn:
             self.name_watch = Gio.bus_watch_name_on_connection(
                 self.desktop.session, SHELL_EXTENSIONS[0], Gio.BusNameWatcherFlags.NONE, self.on_shell_started, None)
 
-    def on_shell_started(self, *_args):
-        """GNOME Shell (re)started: it may only now know the add-on."""
+    def on_shell_started(self, _conn=None, _name=None, _owner=None, tries=10):
+        """GNOME Shell (re)started: it may only now know the add-on. It takes its name a moment before it answers."""
         wanted, self.on = self.on, None
         if wanted is not None:
             self.apply(wanted)
+            if tries and self.unreachable:
+                GLib.timeout_add_seconds(2, lambda: self.on_shell_started(tries=tries - 1))
             self.desktop.changed()
+        return False
 
     def on_state_changed(self, _conn, _sender, _path, _iface, _signal, params):
         uuid = params.unpack()[0]
@@ -746,7 +750,7 @@ class AddOn:
     def apply(self, on):
         if on == self.on:
             return
-        first, self.on = self.on is None, on
+        first, self.on, self.unreachable = self.on is None, on, False
         if first and not on:
             self.status = ok()  # off from the start: nothing to ask GNOME
             return
@@ -762,6 +766,7 @@ class AddOn:
                 call(self.desktop.session, SHELL_EXTENSIONS, "DisableExtension", GLib.Variant("(s)", (self.uuid,)))
                 self.desktop.log(f"{self.name}: off")
         except (GLib.Error, RuntimeError) as e:
+            self.unreachable = True
             self.status = problem(f"Can't reach GNOME's add-ons: {getattr(e, 'message', e)}")
             return
         self.update()
@@ -773,6 +778,7 @@ class AddOn:
         try:
             info = self.info()
         except (GLib.Error, RuntimeError) as e:
+            self.unreachable = True
             self.status = problem(f"Can't reach GNOME's add-ons: {getattr(e, 'message', e)}")
             return
         if not info:

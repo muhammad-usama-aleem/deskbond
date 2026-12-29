@@ -31,6 +31,8 @@ desktop. Every part has its own switch, and everything that changes how your des
 
 ![Desktop widgets](docs/images/widgets.png)
 
+![Spotlight doing a sum](docs/images/spotlight.png)
+
 All switches, with what each one does: [docs/switches.md](docs/switches.md).
 
 ## What you need

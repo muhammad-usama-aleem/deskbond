@@ -50,6 +50,7 @@ def run():
     typing("settings")
     check("typing searches: GNOME Settings is the top hit (not an app that merely has the word)",
           until(lambda: names()[:1] == ["Settings"], 5) and headers()[:1] == ["Top Hit"], [names(), headers()])
+    until(lambda: sp("(r=>r.button.child.get_children()[0].get_transformed_position()[0] - $.popup.actor.x)($.popup._rows[1] ?? $.popup._rows[0])") is not None, 4)  # the list may just be filling again
     left = sp("(r=>r.button.child.get_children()[0].get_transformed_position()[0] - $.popup.actor.x)($.popup._rows[1] ?? $.popup._rows[0])")
     check("rows line up on the left, as on a Mac", left is not None and left < 40, left)
     check("the letters went to the bar, not to the window behind", "settings" not in typed("typing here"), typed("typing here")[-80:])

@@ -185,7 +185,7 @@ for real, folder in ((RealGenie, "magic-lamp"), (RealWobbly, "wobbly")):
           real.uuid == meta["uuid"] and "46" in meta["shell-version"], (real.uuid, meta["uuid"]))
     check(f"{real.name}: compiled settings ship with it (the add-on reads them when it starts)",
           os.path.exists(f"{HERE}/addons/{folder}/schemas/gschemas.compiled"))
-    check(f"{real.name}: not found yet says to press Alt+F2 r", "Alt+F2" in real.missing and real.name.split()[0] in real.missing)
+    check(f"{real.name}: not found yet says what is needed, and to press Alt+F2 r", "Alt+F2" in real.missing and "README" in real.missing)
 mactouch.GenieAddOn = mactouch.WobblyAddOn = FakeAddOn
 anim = Gio.Settings.new(desktop.INTERFACE)
 anim.set_boolean("enable-animations", True)
