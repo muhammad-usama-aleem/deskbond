@@ -1,0 +1,6 @@
+def run():
+    os.symlink(f"{base['HOME']}/.local/share/gnome-shell/extensions/rounded-window-corners@fxgn", f"{HOME}/.local/share/gnome-shell/extensions/rounded-window-corners@fxgn")
+    setup(); R = 'Main.extensionManager.lookup("rounded-window-corners@fxgn")'; row = lambda k: json.load(open(f"{RUN}/app/org.deskflow.deskflow/extras-status/extras.json"))["rows"][k]["text"]
+    switch(rounded_corners=True, island=True); time.sleep(1.5); check("GNOME doesn't know a new add-on yet: the row says what to do", "button" in row("rounded_corners").lower() or "press" in row("rounded_corners").lower(), row("rounded_corners"))
+    restart_shell(); check("after GNOME restarts both come on by themselves", until(lambda: ev(f"{R}.state") == 1 and ev(f"{EXT}.state") == 1, 6)); until(lambda: row("rounded_corners") == "On" and row("island") == "On", 5); check("and their rows say On", row("rounded_corners") == "On" and row("island") == "On", [row("rounded_corners"), row("island")])
+    switch(rounded_corners=False); check("rounded corners off, the island stays", until(lambda: ev(f"{R}.state") != 1, 3) and ev(f"{EXT}.state") == 1); switch(rounded_corners=True); check("and on again", until(lambda: ev(f"{R}.state") == 1, 3))

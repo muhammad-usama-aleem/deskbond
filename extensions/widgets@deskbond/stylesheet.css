@@ -1,0 +1,27 @@
+/* Plain see-through glass (no blur). With Desktop colours on, its "top bar and menus" part recolours these
+   (look-shell.css) so they follow Light/Dark and the accent. */
+.dfw-column { spacing: 14px; }
+.dfw-row { spacing: 14px; }
+.dfw-card {
+    background-color: rgba(28, 28, 30, 0.78); color: #f2f2f2; border-radius: 22px; padding: 14px 16px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25); spacing: 2px; }
+.dfw-moving .dfw-card { border: 2px solid rgba(255, 255, 255, 0.55); }  /* St draws no dashes */
+.dfw-dim { color: rgba(242, 242, 242, 0.62); }
+.dfw-small { font-size: 0.85em; }
+.dfw-strong { font-weight: bold; }
+.dfw-time { font-size: 2.9em; font-weight: 300; }
+.dfw-temp { font-size: 2.6em; font-weight: 300; }
+.dfw-weather-icon { color: #ffd60a; padding-bottom: 4px; }
+.dfw-calendar { spacing: 16px; }
+.dfw-month-name { font-size: 0.8em; font-weight: bold; color: #ff453a; padding-bottom: 4px; }
+.dfw-weekday { font-size: 0.7em; font-weight: bold; color: rgba(242, 242, 242, 0.5); }
+.dfw-day { font-size: 0.78em; min-width: 18px; padding: 1px 0; border-radius: 99px; }
+.dfw-today { background-color: #ff453a; color: #ffffff; font-weight: bold; }
+.dfw-next { spacing: 3px; }
+.dfw-event { font-weight: bold; }
+.dfw-batteries { spacing: 12px; }
+.dfw-battery { spacing: 6px; }
+.dfw-battery-head { spacing: 6px; }
+.dfw-bar { height: 7px; border-radius: 99px; background-color: rgba(255, 255, 255, 0.16); }
+.dfw-fill { border-radius: 99px; background-color: #30d158; }
+.dfw-fill.dfw-low { background-color: #ff453a; }

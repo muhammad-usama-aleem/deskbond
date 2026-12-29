@@ -1,0 +1,7 @@
+{
+  "uuid": "island@deskbond",
+  "name": "Island",
+  "description": "A live pill in the top bar that opens into a panel: calendar, music, laptops, file shelf, timer, health, clipboard and notes. Its switches are in Deskflow's Extras window.",
+  "shell-version": ["46"],
+  "version-name": "1.0"
+}

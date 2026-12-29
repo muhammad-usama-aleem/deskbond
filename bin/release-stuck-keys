@@ -1,0 +1,22 @@
+#!/bin/bash
+# Release keys that Deskflow's virtual keyboard (XTEST) left held down, e.g. a stuck Alt that
+# turns typing into shortcuts. Run on the other laptop (the main laptop's unstick-peer-keys calls it over SSH).
+eval "$(systemctl --user show-environment | grep -E '^(DISPLAY|XAUTHORITY)=' | sed 's/^/export /')"
+keys=$(xinput query-state "Virtual core XTEST keyboard" 2>/dev/null | sed -n 's/.*key\[\([0-9]*\)\]=down.*/\1/p')
+if [ -z "$keys" ]; then echo "No keys were stuck."; exit 0; fi
+names=$(for k in $keys; do xmodmap -pke | awk -v k="$k" '$2==k {print ($4!="" && $4!="NoSymbol") ? $4 : ($5!="" ? $5 : "key " k); exit}'; done | sort -u | tr '\n' ' ')
+/usr/bin/python3 -I - $keys <<'PY'
+import ctypes, sys
+x = ctypes.cdll.LoadLibrary("libX11.so.6")
+t = ctypes.cdll.LoadLibrary("libXtst.so.6")
+x.XOpenDisplay.restype = ctypes.c_void_p
+d = x.XOpenDisplay(None)
+if not d:
+    sys.exit("cannot open the display")
+d = ctypes.c_void_p(d)
+for kc in sys.argv[1:]:
+    t.XTestFakeKeyEvent(d, int(kc), False, 0)
+x.XFlush(d)
+x.XCloseDisplay(d)
+PY
+echo "Released: ${names% }"

@@ -1,0 +1,55 @@
+#!/bin/bash
+# Mirror and control an Android phone with scrcpy: over USB if plugged in, otherwise over Wi-Fi.
+# Needs USB or Wireless debugging on. With several devices around, name yours in ~/.config/deskbond/phone.env:
+#   PHONE_SERIAL=...   (from `adb devices`)
+PHONE_SERIAL=""; PHONE_IP=""; ADB_PORT=5555
+[ -f "$HOME/.config/deskbond/phone.env" ] && . "$HOME/.config/deskbond/phone.env"
+DIR="$HOME/.local/opt/scrcpy"  # scrcpy's own release, if it was unpacked there
+[ -x "$DIR/scrcpy" ] && PATH="$DIR:$PATH"
+ADB=$(command -v adb); export ADB
+
+say() { notify-send -i phone-symbolic "Phone Mirror" "$1" 2>/dev/null; echo "$1" >&2; }
+connect() { timeout 8 "$ADB" connect "$1" 2>/dev/null | grep -qE "^(already )?connected"; }
+
+if [ -z "$ADB" ] || ! command -v scrcpy >/dev/null; then say "scrcpy isn't installed"; exit 1; fi
+"$ADB" start-server >/dev/null 2>&1
+
+# 1. USB cable plugged in?
+SERIAL=${PHONE_SERIAL:-$("$ADB" devices | awk 'NR>1 && $2=="device" && $1 !~ /:|^emulator-|_adb/ {print $1; exit}')}
+if [ -n "$SERIAL" ] && "$ADB" devices | grep -q "^$SERIAL[[:space:]]device"; then
+  exec scrcpy -s "$SERIAL" --window-title "Phone (USB)" "$@"
+fi
+
+# 2. Already connected over Wi-Fi?
+target=$("$ADB" devices | awk '$2=="device" && $1 ~ /:[0-9]+$/ {print $1}' | while read -r t; do
+  [ -z "$SERIAL" ] || [ "$(timeout 5 "$ADB" -s "$t" shell getprop ro.serialno 2>/dev/null | tr -d '\r')" = "$SERIAL" ] && echo "$t" && break
+done)
+
+if [ -z "$target" ]; then
+  # 3. Find the phone on the network. Wireless debugging announces itself as _adb-tls-connect (its port
+  #    changes each time); the fixed port 5555 that `phone setup` turns on shows up as _adb.
+  for _ in 1 2 3 4 5; do
+    services=$("$ADB" mdns services 2>/dev/null)
+    tls=$(awk -v s="adb-${SERIAL:+$SERIAL-}" '$2=="_adb-tls-connect._tcp" && index($1, s)==1 {print $3; exit}' <<<"$services")
+    legacy=$(awk -v s="adb-${SERIAL:+$SERIAL-}" '$2=="_adb._tcp" && index($1, s)==1 {print $3; exit}' <<<"$services")
+    [ -n "$tls" ] && break
+    sleep 1
+  done
+  # The address `phone setup` saved, in case mDNS is slow.
+  [ -n "$legacy" ] || { [ -n "$PHONE_IP" ] && legacy="$PHONE_IP:$ADB_PORT"; }
+
+  if [ -n "$tls" ] && connect "$tls"; then
+    target=$tls
+  elif [ -n "$legacy" ] && connect "$legacy"; then
+    target=$legacy
+    # Some phones turn Wireless debugging off when the phone leaves Wi-Fi; switch it back on so the
+    # next connection doesn't depend on port 5555 (which closes when the phone restarts).
+    [ "$(timeout 5 "$ADB" -s "$target" shell settings get global adb_wifi_enabled 2>/dev/null | tr -d '\r')" = 1 ] ||
+      timeout 5 "$ADB" -s "$target" shell settings put global adb_wifi_enabled 1 >/dev/null 2>&1
+  else
+    say "Phone not found. Switch on Wireless debugging on the phone (same Wi-Fi as this laptop), or plug in the cable."
+    exit 1
+  fi
+fi
+
+exec scrcpy -s "$target" --window-title "Phone (Wi-Fi)" "$@"

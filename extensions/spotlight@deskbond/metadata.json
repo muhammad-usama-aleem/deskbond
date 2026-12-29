@@ -1,0 +1,7 @@
+{
+  "uuid": "spotlight@deskbond",
+  "name": "Spotlight",
+  "description": "Super+Space opens a search bar in the middle of the screen, like the Mac's Spotlight: apps, files, settings, maths and more, from GNOME's own search. Its switches are in Deskflow's Extras window.",
+  "shell-version": ["46"],
+  "version-name": "1.0"
+}

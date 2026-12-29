@@ -1,0 +1,130 @@
+/* ---- the pill, inside GNOME's clock button ---- */
+.island-host, .island-host:hover, .island-host:active, .island-host:focus { background-color: transparent; box-shadow: none; }
+.island-pill {
+    height: 24px; padding: 0 12px; border-radius: 99px;
+    background-color: rgba(255, 255, 255, 0.10); color: #f4f4f7;
+    transition-duration: 150ms;
+}
+.island-host:hover .island-pill { background-color: rgba(255, 255, 255, 0.16); }
+.island-pill:checked { background-color: rgba(255, 255, 255, 0.20); }
+.island-pill-row { spacing: 8px; }
+.island-pill-title { max-width: 300px; font-weight: normal; }
+.island-pill-countdown { font-feature-settings: "tnum"; }
+.island-pill-warning { color: rgb(255, 184, 77); max-width: 420px; font-weight: normal; }
+.island-pill-flash-text { font-feature-settings: "tnum"; }
+.island-bars { spacing: 2px; }
+
+/* ---- the panel ---- */
+.island-panel {
+    background-color: rgba(19, 19, 22, 0.97); border-radius: 0 0 28px 28px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+#island-panel { color: #f0f0f4; }
+.island-strip-row { spacing: 2px; padding-right: 34px; }
+.island-tab { border-radius: 16px; padding: 7px 0 5px 0; color: #a9a9b4; transition-duration: 120ms; }
+.island-tab:hover { background-color: rgba(255, 255, 255, 0.08); color: #f4f4f7; }
+.island-tab:checked { background-color: rgba(255, 255, 255, 0.14); color: #ffffff; }
+.island-tab:focus, .island-button:focus, .island-round:focus, .island-mini:focus, .island-clip:focus, .island-chip:focus {
+    box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.5); }
+.island-tab-content { spacing: 3px; }
+.island-tab-title { font-size: 0.8em; }
+.island-tab:checked .island-tab-title { font-weight: bold; }
+.island-bell { border-radius: 99px; padding: 10px; margin-right: 14px; color: #a9a9b4; }
+.island-bell:hover { background-color: rgba(255, 255, 255, 0.10); color: #ffffff; }
+.island-unread { background-color: rgb(255, 184, 77); border-radius: 99px; margin: 16px 22px 0 0; }
+.island-tab-body { padding: 10px 26px 22px 26px; spacing: 18px; }
+.island-dim { color: #9a9aa6; font-size: 0.92em; }
+.island-heading { color: #9a9aa6; font-weight: bold; font-size: 0.92em; }
+.island-row { spacing: 12px; }
+.island-card { background-color: rgba(255, 255, 255, 0.06); border-radius: 16px; padding: 9px 14px; spacing: 6px; }
+.island-empty { spacing: 14px; color: #9a9aa6; }
+.island-scroll { -st-vfade-offset: 0; }
+
+.island-button, .island-chip {
+    background-color: rgba(255, 255, 255, 0.09); border-radius: 99px; padding: 9px 16px; color: #f0f0f4; transition-duration: 120ms; }
+.island-button:hover, .island-chip:hover { background-color: rgba(255, 255, 255, 0.16); }
+.island-button:active { background-color: rgba(255, 255, 255, 0.24); }
+.island-button:checked, .island-chip:checked { background-color: #f0f0f4; color: #131316; }
+.island-button-content { spacing: 8px; }
+.island-mini { border-radius: 99px; padding: 5px 7px; color: #9a9aa6; }
+.island-mini:hover { background-color: rgba(255, 255, 255, 0.14); color: #ffffff; }
+.island-meter { background-color: rgba(255, 255, 255, 0.12); border-radius: 99px; }
+.island-entry {
+    background-color: rgba(255, 255, 255, 0.08); border: none; border-radius: 99px; padding: 9px 14px; color: #f4f4f7;
+    selection-background-color: rgba(255, 255, 255, 0.3); caret-color: #ffffff; box-shadow: none; }
+.island-entry:focus { background-color: rgba(255, 255, 255, 0.13); box-shadow: none; border: none; }
+.island-entry StIcon { icon-size: 14px; color: #9a9aa6; padding-right: 6px; }
+
+/* calendar */
+.island-day { spacing: 8px; }
+.island-day-head { spacing: 14px; }
+.island-day-number { font-size: 44px; font-weight: 300; }
+.island-day-name { font-size: 1.15em; font-weight: bold; }
+.island-events { spacing: 6px; }
+.island-event { spacing: 10px; background-color: rgba(255, 255, 255, 0.06); border-radius: 12px; padding: 7px 12px; }
+.island-event-time { font-feature-settings: "tnum"; }
+.island-reminder-hint { min-height: 1.4em; }
+.island-calendar { background-color: transparent; border: none; box-shadow: none; padding: 0; margin: 0; }
+.island-calendar .calendar-day { font-size: 13px; width: 36px; height: 34px; padding: 0; }
+.island-calendar .calendar-day-heading { font-size: 11px; width: 36px; padding: 0; background-color: transparent; }
+.island-calendar .calendar-month-label { font-size: 14px; background-color: transparent; }
+
+/* music */
+.island-music { spacing: 28px; }
+.island-music-side { spacing: 8px; }
+.island-cover-note { background-color: rgba(255, 255, 255, 0.06); border-radius: 30px; color: #6f6f7a; }
+.island-song { font-size: 1.5em; font-weight: bold; }
+.island-artist { color: #b4b4bf; }
+.island-controls { spacing: 18px; }
+.island-round { border-radius: 99px; padding: 11px; color: #f0f0f4; transition-duration: 120ms; }
+.island-round:hover { background-color: rgba(255, 255, 255, 0.12); }
+.island-round-big { background-color: rgba(255, 255, 255, 0.12); padding: 13px; }
+.island-round-big:hover { background-color: rgba(255, 255, 255, 0.2); }
+.island-chips { spacing: 8px; }
+.island-chip { padding: 5px 12px; font-size: 0.92em; }
+
+/* laptops, health, timer, clipboard, notes */
+.island-laptops { spacing: 14px; }
+.island-laptops .island-card { padding: 15px 16px; spacing: 12px; }
+.island-laptops .island-copy { spacing: 10px; }
+.island-laptops .island-button { padding: 13px 16px; }
+.island-light { spacing: 7px; }
+.island-copy { padding: 12px 14px; }
+.island-health { spacing: 24px; }
+.island-cards { spacing: 7px; }
+.island-apps { spacing: 10px; }
+.island-app { spacing: 6px; }
+.island-value { font-weight: bold; }
+.island-timer { spacing: 16px; }
+.island-big-time { font-size: 72px; font-weight: 300; font-feature-settings: "tnum"; }
+.island-choices { spacing: 10px; }
+.island-clips { spacing: 6px; }
+.island-clip-row { spacing: 6px; }
+.island-clip { background-color: rgba(255, 255, 255, 0.06); border-radius: 14px; padding: 9px 14px; }
+.island-clip:hover { background-color: rgba(255, 255, 255, 0.13); }
+.island-clip-picture { spacing: 12px; }
+.island-notes {
+    background-color: rgba(255, 255, 255, 0.05); border: none; border-radius: 18px; padding: 14px 16px; color: #f4f4f7;
+    min-height: 220px; }
+.island-notes-text, .island-notes-text:focus, .island-notes-text:hover {
+    background-color: transparent; border: none; box-shadow: none; padding: 0; color: #f4f4f7;
+    caret-color: #ffffff; selection-background-color: rgba(255, 255, 255, 0.3); }
+
+/* keyboard lights */
+.island-lights { spacing: 15px; }
+.island-zone { border-radius: 16px; background-color: rgba(255, 255, 255, 0.06); color: #9a9aa6; }
+.island-zone:hover { box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.35); }
+.island-zone:checked { box-shadow: inset 0 0 0 3px #ffffff; }
+.island-zone-name { font-size: 0.85em; font-weight: bold; }
+.island-swatches { spacing: 4px; }
+.island-swatch { border-radius: 99px; border: 2px solid rgba(255, 255, 255, 0.14); }
+.island-swatch:hover, .island-swatch:focus { border-color: #ffffff; }
+.island-code { padding: 6px 12px; margin-left: 8px; }
+.island-lights .island-chips { spacing: 8px; }
+.island-lights .island-chip { padding: 8px 16px; }
+
+/* phone */
+.island-phone { spacing: 14px; }
+.island-phone-head { spacing: 12px; }
+.island-phone-name { font-weight: bold; font-size: 1.1em; }
+.island-phone-drop { border-radius: 16px; }

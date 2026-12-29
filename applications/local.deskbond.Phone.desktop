@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Deskbond Phone
+Comment=Calls, messages and notifications from your phone
+Exec=/usr/bin/python3 @ROOT@/phone/phone_link.py
+Icon=phone-symbolic
+Terminal=false
+Categories=Utility;Network;
+StartupWMClass=local.deskbond.Phone

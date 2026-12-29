@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Phone Mirror
+Comment=Show and control your Android phone in a window (scrcpy, USB or Wi-Fi)
+Exec=@ROOT@/bin/phone-mirror
+Icon=phone-symbolic
+Terminal=false
+Categories=Utility;
+StartupWMClass=scrcpy
+Keywords=phone;mirror;scrcpy;android;screen;

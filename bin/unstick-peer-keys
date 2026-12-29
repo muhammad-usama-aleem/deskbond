@@ -1,0 +1,14 @@
+#!/bin/bash
+# Release keys stuck down on the other laptop (the Deskflow client), e.g. Alt making typing switch tabs.
+ROOT=$(dirname "$(dirname "$(readlink -f "$0")")")
+setting() { /usr/bin/python3 -I "$ROOT/hub/config.py" "$1"; }
+peer=$(setting peer); host=$(setting ssh_host)
+if [ -z "$host" ]; then
+  msg="Couldn't reach $peer: no ssh_host in ~/.config/deskbond/config.json"
+elif out=$(ssh -o BatchMode=yes -o ConnectTimeout=8 "$host" .local/share/deskbond/bin/release-stuck-keys 2>&1); then
+  msg=$out
+else
+  msg="Couldn't reach $peer: $out"
+fi
+notify-send -i input-keyboard "$peer keys" "$msg" 2>/dev/null
+echo "$msg"

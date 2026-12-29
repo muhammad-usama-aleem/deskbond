@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# phone — control the Android phone's calls from the laptop (adb over Wi-Fi/USB).
+# Part of Deskbond Phone. Config: ~/.config/deskbond/phone.env
+set -uo pipefail
+
+CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/deskbond"
+CONF="$CONF_DIR/phone.env"
+PHONE_IP=""; PHONE_BT_MAC=""; ADB_PORT=5555
+[ -f "$CONF" ] && . "$CONF"
+
+ADB="$(command -v adb || true)"
+[ -z "$ADB" ] && ADB="$HOME/.local/opt/scrcpy/adb"
+[ -x "$ADB" ] || { echo "adb not found" >&2; exit 3; }
+
+die() { echo "phone: $*" >&2; exit 1; }
+
+save_conf() {
+  mkdir -p "$CONF_DIR"
+  printf 'PHONE_IP=%q\nPHONE_BT_MAC=%q\nADB_PORT=%q\n' "$PHONE_IP" "$PHONE_BT_MAC" "$ADB_PORT" > "$CONF"
+}
+
+usb_serial() { "$ADB" devices | awk 'NR>1 && $2=="device" && $1 !~ /:/ {print $1; exit}'; }
+wifi_serial() {
+  [ -n "$PHONE_IP" ] || return 1
+  "$ADB" devices | awk -v s="$PHONE_IP:$ADB_PORT" '$1==s && $2=="device" {print $1; f=1} END{exit !f}'
+}
+
+# Pick a usable device serial: Wi-Fi first, then USB. Tries one reconnect.
+serial() {
+  local s
+  s="$(wifi_serial)" && { echo "$s"; return 0; }
+  if [ -n "$PHONE_IP" ]; then
+    timeout 4 "$ADB" connect "$PHONE_IP:$ADB_PORT" >/dev/null 2>&1
+    s="$(wifi_serial)" && { echo "$s"; return 0; }
+  fi
+  s="$(usb_serial)"; [ -n "$s" ] && { echo "$s"; return 0; }
+  return 1
+}
+
+need_serial() {
+  S="$(serial)" || die "phone not reachable. Same Wi-Fi? After a phone reboot plug in USB once and run: phone setup"
+}
+
+sh_() { "$ADB" -s "$S" shell "$@"; }
+
+call_state() {  # idle | ringing | active | unknown
+  # one mCallState line per SIM: take the busiest one
+  case "$(sh_ dumpsys telephony.registry 2>/dev/null | grep -o 'mCallState=[0-9]' | cut -d= -f2 | sort -n | tail -1)" in
+    0) echo idle ;; 1) echo ringing ;; 2) echo active ;; *) echo unknown ;;
+  esac
+}
+
+cmd_setup() {
+  local u ip
+  u="$(usb_serial)"; [ -n "$u" ] || die "plug the phone in by USB with USB debugging on, accept the prompt, then retry"
+  ip="$("$ADB" -s "$u" shell ip -4 -o addr show wlan0 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)"
+  [ -n "$ip" ] || die "phone has no Wi-Fi address; connect it to Wi-Fi first"
+  "$ADB" -s "$u" tcpip "$ADB_PORT" >/dev/null || die "could not switch adb to Wi-Fi mode"
+  sleep 2
+  PHONE_IP="$ip"; save_conf
+  "$ADB" connect "$PHONE_IP:$ADB_PORT" | grep -q 'connected' || die "adb connect to $PHONE_IP failed"
+  echo "Wi-Fi link ready: $PHONE_IP:$ADB_PORT (you can unplug USB)"
+}
+
+cmd_call() {
+  local sim=""
+  if [ "${1:-}" = "--sim" ]; then sim="${2:-}"; shift 2; fi
+  [ $# -ge 1 ] || die "usage: phone call [--sim 1|2] <number>"
+  local n="${*// /}"; n="${n#tel:}"; n="${n//-/}"; n="${n//(/}"; n="${n//)/}"
+  [[ "$n" =~ ^[+]?[0-9*#]+$ ]] || die "not a phone number: $n"
+  need_serial
+  # never stack a second call on top of one in progress
+  [ "$(call_state)" = "idle" ] || die "the phone is already on a call"
+  local extras=()
+  if [[ "$sim" =~ ^[12]$ ]]; then
+    local slot=$((sim-1)) k
+    for k in slot simSlot slot_id slotId simslot sim_slot com.android.phone.extra.slot phone subscription; do
+      extras+=(--ei "$k" "$slot")
+    done
+  fi
+  sh_ am start -a android.intent.action.CALL -d "tel:${n//#/%23}" "${extras[@]}" >/dev/null || die "dial failed"
+  echo "dialling $n${sim:+ on SIM $sim}"
+}
+
+# These key presses do other things when no call is up (open the dialler, turn the
+# screen off), so only send them in the matching call state.
+cmd_answer() {
+  need_serial
+  [ "$(call_state)" = "ringing" ] || die "no incoming call to answer"
+  sh_ input keyevent KEYCODE_CALL; echo answered
+}
+cmd_hangup() {
+  need_serial
+  case "$(call_state)" in ringing|active) ;; *) die "no call to hang up" ;; esac
+  sh_ input keyevent KEYCODE_ENDCALL; echo "hung up"
+}
+
+cmd_state() { need_serial; call_state; }
+
+cmd_disconnect() { [ -n "$PHONE_IP" ] && "$ADB" disconnect "$PHONE_IP:$ADB_PORT" >/dev/null 2>&1; echo disconnected; }
+
+cmd_status() {
+  local s
+  if s="$(serial)"; then S="$s"
+    echo "adb:       connected ($S)"
+    echo "model:     $(sh_ getprop ro.product.model | tr -d '\r')"
+    echo "battery:   $(sh_ dumpsys battery | awk '/level:/{print $2}')%"
+    echo "call:      $(call_state)"
+  else
+    echo "adb:       not connected"
+  fi
+  if [ -n "$PHONE_BT_MAC" ]; then
+    echo "bluetooth: $(bluetoothctl info "$PHONE_BT_MAC" 2>/dev/null | awk '/Connected:/{print $2}' | sed 's/yes/connected/;s/no/disconnected/')"
+  else
+    echo "bluetooth: phone not paired yet"
+  fi
+}
+
+case "${1:-}" in
+  setup)      cmd_setup ;;
+  call|dial)  shift; cmd_call "$@" ;;
+  answer)     cmd_answer ;;
+  hangup|end) cmd_hangup ;;
+  state)      cmd_state ;;
+  status)     cmd_status ;;
+  disconnect) cmd_disconnect ;;
+  connect)    need_serial; echo "connected ($S)" ;;
+  *) cat <<USAGE
+usage: phone <command>
+  setup            one-time (and after phone reboot): USB plugged in -> enable Wi-Fi link
+  call [--sim 1|2] <number>   dial a number, optionally on a given SIM
+  answer           answer the ringing call
+  hangup           end / decline the call
+  state            idle | ringing | active
+  status           link, battery and call overview
+  connect | disconnect   bring the Wi-Fi adb link up / down
+USAGE
+  ;;
+esac

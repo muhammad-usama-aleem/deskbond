@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Call with phone
+Comment=Dial a tel: link on your phone
+Exec=/usr/bin/python3 @ROOT@/phone/phone_link.py --dial %u
+Icon=call-start-symbolic
+Terminal=false
+NoDisplay=true
+MimeType=x-scheme-handler/tel;

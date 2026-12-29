@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+/tests/addons/
+/lights-driver/vmtest/x/
+/lights-driver/vmtest/*.aml
+/lights-driver/vmtest/*.log
+/lights-driver/driver/*
+!/lights-driver/driver/omen_lights.c
+!/lights-driver/driver/Makefile
+!/lights-driver/driver/dkms.conf
+/deskflow/reconnect-test/slow.so
+/deskflow/reconnect-test/core.*
+/lights-driver/vmtest/ssdt_*.asl

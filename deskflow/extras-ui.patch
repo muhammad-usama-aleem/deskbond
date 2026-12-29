@@ -1,0 +1,2099 @@
+diff --git a/src/lib/gui/CMakeLists.txt b/src/lib/gui/CMakeLists.txt
+index c3b657496..6fba4f9ea 100644
+--- a/src/lib/gui/CMakeLists.txt
++++ b/src/lib/gui/CMakeLists.txt
+@@ -19,6 +19,8 @@ add_library(${target} STATIC
+   ComputerSetupModel.h
+   Diagnostic.cpp
+   Diagnostic.h
++  ExtrasConfig.cpp
++  ExtrasConfig.h
+   FileTail.cpp
+   FileTail.h
+   Logger.cpp
+@@ -56,6 +58,8 @@ add_library(${target} STATIC
+   dialogs/ComputerSettingsDialog.cpp
+   dialogs/ComputerSettingsDialog.h
+   dialogs/ComputerSettingsDialog.ui
++  dialogs/ExtrasDialog.cpp
++  dialogs/ExtrasDialog.h
+   dialogs/FingerprintDialog.cpp
+   dialogs/FingerprintDialog.h
+   dialogs/HelpDialog.cpp
+diff --git a/src/lib/gui/ExtrasConfig.cpp b/src/lib/gui/ExtrasConfig.cpp
+new file mode 100644
+index 000000000..601aacf3b
+--- /dev/null
++++ b/src/lib/gui/ExtrasConfig.cpp
+@@ -0,0 +1,381 @@
++/*
++ * Deskflow -- mouse and keyboard sharing utility
++ * Local addition: switches for the helpers that run next to Deskflow.
++ * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
++ */
++
++#include "ExtrasConfig.h"
++
++#include "common/Settings.h"
++
++#include <QDateTime>
++#include <QDebug>
++#include <QDir>
++#include <QFile>
++#include <QFileInfo>
++#include <QFileSystemWatcher>
++#include <QHash>
++#include <QJsonArray>
++#include <QJsonDocument>
++#include <QRegularExpression>
++#include <QSaveFile>
++#include <QTimer>
++
++namespace {
++
++constexpr auto kStatusMaxAgeSecs = 30;
++constexpr auto kMaxFileBytes = 256 * 1024;
++
++QByteArray readSmallFile(const QString &path)
++{
++  QFile file(path);
++  if (file.size() > kMaxFileBytes || !file.open(QIODevice::ReadOnly))
++    return {};
++  return file.readAll();
++}
++
++QString statusKey(const QString &key, const QString &machine)
++{
++  return machine.isEmpty() ? key : QStringLiteral("%1@%2").arg(key, machine);
++}
++
++} // namespace
++
++ExtrasConfig::ExtrasConfig(QObject *parent)
++    : QObject(parent),
++      m_watcher{new QFileSystemWatcher(this)},
++      m_reloadTimer{new QTimer(this)},
++      m_statusTimer{new QTimer(this)}
++{
++  m_reloadTimer->setSingleShot(true);
++  m_reloadTimer->setInterval(150);
++  connect(m_reloadTimer, &QTimer::timeout, this, &ExtrasConfig::reload);
++  connect(m_watcher, &QFileSystemWatcher::directoryChanged, this, &ExtrasConfig::scheduleReload);
++  connect(m_watcher, &QFileSystemWatcher::fileChanged, this, &ExtrasConfig::scheduleReload);
++
++  // Status files are rewritten every few seconds by the helpers; a helper that stops leaves a
++  // file that goes stale, which only a timer notices.
++  m_statusTimer->setInterval(5000);
++  connect(m_statusTimer, &QTimer::timeout, this, [this] {
++    watchPaths();
++    if (loadStatus())
++      Q_EMIT changed();
++  });
++  m_statusTimer->start();
++
++  watchPaths();
++  loadCatalog();
++  loadSettings();
++  loadStatus();
++}
++
++QString ExtrasConfig::settingsFile() const
++{
++  return QStringLiteral("%1/extras.json").arg(Settings::settingsPath());
++}
++
++QString ExtrasConfig::catalogFile() const
++{
++  return QStringLiteral("%1/extras-catalog.json").arg(Settings::settingsPath());
++}
++
++QString ExtrasConfig::runtimeDir() const
++{
++  const auto dir = qEnvironmentVariable("XDG_RUNTIME_DIR");
++  if (dir.isEmpty())
++    return {};
++  return dir + QStringLiteral("/app/org.deskflow.deskflow");
++}
++
++void ExtrasConfig::watchPaths()
++{
++  QStringList wanted{Settings::settingsPath()};
++  if (const auto runtime = runtimeDir(); !runtime.isEmpty()) {
++    const auto statusDir = runtime + QStringLiteral("/extras-status");
++    QDir().mkpath(statusDir);
++    wanted << statusDir;
++  }
++  for (const auto &path : wanted) {
++    if (QFileInfo(path).isDir() && !m_watcher->directories().contains(path))
++      m_watcher->addPath(path);
++  }
++}
++
++void ExtrasConfig::scheduleReload()
++{
++  m_reloadTimer->start();
++}
++
++void ExtrasConfig::reload()
++{
++  const bool catalog = loadCatalog();
++  const auto oldSettings = m_settingsData;
++  loadSettings();
++  const bool status = loadStatus();
++  if (catalog)
++    Q_EMIT catalogChanged();
++  if (catalog || status || oldSettings != m_settingsData)
++    Q_EMIT changed();
++}
++
++bool ExtrasConfig::loadCatalog()
++{
++  const auto data = readSmallFile(catalogFile());
++  if (data == m_catalogData)
++    return false;
++  m_catalogData = data;
++  m_sections.clear();
++  m_actions.clear();
++  m_machineNames = {};
++
++  if (data.isEmpty())
++    return true;
++  QJsonParseError error;
++  const auto doc = QJsonDocument::fromJson(data, &error);
++  if (!doc.isObject()) {
++    qWarning().noquote() << "extras: catalog unreadable:" << error.errorString();
++    return true;
++  }
++  const auto root = doc.object();
++  m_machineNames = root.value(QStringLiteral("machines")).toObject();
++
++  for (const auto &sectionValue : root.value(QStringLiteral("sections")).toArray()) {
++    const auto sectionObject = sectionValue.toObject();
++    Section section;
++    section.title = sectionObject.value(QStringLiteral("title")).toString();
++    section.iconSvg = sectionObject.value(QStringLiteral("icon_svg")).toString();
++    section.master = sectionObject.value(QStringLiteral("master")).toString();
++    for (const auto &rowValue : sectionObject.value(QStringLiteral("rows")).toArray()) {
++      const auto rowObject = rowValue.toObject();
++      Row row;
++      row.key = rowObject.value(QStringLiteral("key")).toString();
++      if (row.key.isEmpty())
++        continue;
++      row.label = rowObject.value(QStringLiteral("label")).toString(row.key);
++      row.shortLabel = rowObject.value(QStringLiteral("short")).toString(row.label);
++      row.group = rowObject.value(QStringLiteral("group")).toString();
++      row.help = rowObject.value(QStringLiteral("help")).toString();
++      row.locked = rowObject.value(QStringLiteral("locked")).toString();
++      for (const auto &machine : rowObject.value(QStringLiteral("machines")).toArray())
++        if (!machine.toString().isEmpty())
++          row.machines << machine.toString();
++      for (const auto &choiceValue : rowObject.value(QStringLiteral("choices")).toArray()) {
++        const auto choiceObject = choiceValue.toObject();
++        const auto value = choiceObject.value(QStringLiteral("value")).toString();
++        if (!value.isEmpty())
++          row.choices.append({value, choiceObject.value(QStringLiteral("label")).toString(value)});
++      }
++      row.defaultValue = rowObject.value(QStringLiteral("default"));
++      section.rows.append(row);
++    }
++    // A master must be a plain switch of this section, or there is none.
++    bool masterOk = false;
++    for (const auto &row : std::as_const(section.rows))
++      masterOk = masterOk || (row.key == section.master && row.locked.isEmpty() && row.choices.isEmpty() &&
++                              row.machines.isEmpty());
++    if (!masterOk)
++      section.master.clear();
++    if (!section.rows.isEmpty())
++      m_sections.append(section);
++  }
++
++  static const QRegularExpression actionKey(QStringLiteral("^[a-z0-9-]{1,40}$"));
++  for (const auto &actionValue : root.value(QStringLiteral("actions")).toArray()) {
++    const auto actionObject = actionValue.toObject();
++    Action action;
++    action.key = actionObject.value(QStringLiteral("key")).toString();
++    if (!actionKey.match(action.key).hasMatch())
++      continue;
++    action.label = actionObject.value(QStringLiteral("label")).toString(action.key);
++    action.help = actionObject.value(QStringLiteral("help")).toString();
++    action.iconSvg = actionObject.value(QStringLiteral("icon_svg")).toString();
++    m_actions.append(action);
++  }
++  return true;
++}
++
++void ExtrasConfig::loadSettings()
++{
++  const auto data = readSmallFile(settingsFile());
++  m_settingsData = data;
++  m_settings = {};
++  m_settingsBroken = false;
++  if (data.isEmpty())
++    return;
++  QJsonParseError error;
++  const auto doc = QJsonDocument::fromJson(data, &error);
++  if (doc.isObject()) {
++    m_settings = doc.object();
++  } else {
++    m_settingsBroken = true;
++    qWarning().noquote() << "extras: settings unreadable, using the defaults:" << error.errorString();
++  }
++}
++
++bool ExtrasConfig::loadStatus()
++{
++  QJsonObject status;
++  QJsonObject theme;
++  qint64 themeWhen = 0;
++  QHash<QString, qint64> when;
++  bool running = false;
++  const auto runtime = runtimeDir();
++  if (!runtime.isEmpty()) {
++    const auto now = QDateTime::currentSecsSinceEpoch();
++    const QDir dir(runtime + QStringLiteral("/extras-status"));
++    for (const auto &name : dir.entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name)) {
++      const auto doc = QJsonDocument::fromJson(readSmallFile(dir.filePath(name)));
++      const auto root = doc.object();
++      const auto updated = static_cast<qint64>(root.value(QStringLiteral("updated")).toDouble());
++      if (now - updated > kStatusMaxAgeSecs || updated - now > kStatusMaxAgeSecs)
++        continue; // that helper has stopped (or its clock is off)
++      running = true;
++      if (root.value(QStringLiteral("theme")).isObject() && updated >= themeWhen) {
++        theme = root.value(QStringLiteral("theme")).toObject();
++        themeWhen = updated;
++      }
++      const auto rows = root.value(QStringLiteral("rows")).toObject();
++      for (auto it = rows.begin(); it != rows.end(); ++it) {
++        if (when.contains(it.key()) && when.value(it.key()) > updated)
++          continue;
++        when.insert(it.key(), updated);
++        status.insert(it.key(), it.value());
++      }
++    }
++  }
++  if (status == m_status && theme == m_theme && running == m_helpersRunning)
++    return false;
++  m_status = status;
++  m_theme = theme;
++  m_helpersRunning = running;
++  return true;
++}
++
++QString ExtrasConfig::machineName(const QString &machine) const
++{
++  return m_machineNames.value(machine).toString(machine);
++}
++
++bool ExtrasConfig::isOn(const Row &row, const QString &machine) const
++{
++  if (!row.locked.isEmpty())
++    return false;
++  auto value = m_settings.value(row.key);
++  auto fallback = row.defaultValue;
++  if (!machine.isEmpty()) {
++    value = value.toObject().value(machine);
++    if (fallback.isObject())
++      fallback = fallback.toObject().value(machine);
++  }
++  if (value.isBool())
++    return value.toBool();
++  return fallback.toBool(false);
++}
++
++QString ExtrasConfig::choice(const Row &row) const
++{
++  for (const auto &candidate : {m_settings.value(row.key), row.defaultValue}) {
++    for (const auto &c : row.choices)
++      if (c.value == candidate.toString())
++        return c.value;
++  }
++  return row.choices.isEmpty() ? QString() : row.choices.first().value;
++}
++
++void ExtrasConfig::setOn(const Row &row, const QString &machine, bool on)
++{
++  loadSettings(); // the helpers write this file too: start from what it says now, never a stale copy
++  if (!row.locked.isEmpty() || isOn(row, machine) == on)
++    return;
++  if (machine.isEmpty()) {
++    m_settings.insert(row.key, on);
++  } else {
++    // Keep every computer's value explicit, so a later change of default can't flip the others.
++    QJsonObject perMachine = m_settings.value(row.key).toObject();
++    for (const auto &m : row.machines)
++      if (!perMachine.value(m).isBool())
++        perMachine.insert(m, isOn(row, m));
++    perMachine.insert(machine, on);
++    m_settings.insert(row.key, perMachine);
++  }
++  save();
++}
++
++void ExtrasConfig::setChoice(const Row &row, const QString &value)
++{
++  loadSettings();
++  if (!row.locked.isEmpty() || choice(row) == value)
++    return;
++  m_settings.insert(row.key, value);
++  save();
++}
++
++bool ExtrasConfig::save()
++{
++  m_settings.insert(QStringLiteral("version"), 1);
++  const auto data = QJsonDocument(m_settings).toJson(QJsonDocument::Indented);
++  QSaveFile file(settingsFile());
++  if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
++    qWarning().noquote() << "extras: could not save" << settingsFile() << file.errorString();
++    return false;
++  }
++  m_settingsData = data;
++  m_settingsBroken = false;
++  Q_EMIT changed();
++  return true;
++}
++
++QString ExtrasConfig::status(const QString &key, const QString &machine, bool *problem) const
++{
++  const auto value = m_status.value(statusKey(key, machine));
++  if (problem)
++    *problem = value.toObject().value(QStringLiteral("problem")).toBool(false);
++  if (value.isString())
++    return value.toString();
++  return value.toObject().value(QStringLiteral("text")).toString();
++}
++
++bool ExtrasConfig::helpersRunning() const
++{
++  return m_helpersRunning;
++}
++
++QList<QColor> ExtrasConfig::themeColors() const
++{
++  static const QRegularExpression hex(QStringLiteral("^[0-9a-f]{6}$"));
++  QList<QColor> zones;
++  for (const auto &value : m_theme.value(QStringLiteral("zones")).toArray()) {
++    if (!hex.match(value.toString()).hasMatch())
++      return themeDesktop();
++    zones << QColor(QLatin1Char('#') + value.toString());
++  }
++  return zones.size() == 4 ? zones : themeDesktop();
++}
++
++QList<QColor> ExtrasConfig::themeDesktop() const
++{
++  static const QRegularExpression hex(QStringLiteral("^[0-9a-f]{6}$"));
++  const auto desktop = m_theme.value(QStringLiteral("desktop")).toString();
++  if (!hex.match(desktop).hasMatch())
++    return {};
++  const QColor color(QLatin1Char('#') + desktop);
++  return {color, color, color, color};
++}
++
++bool ExtrasConfig::runAction(const QString &key)
++{
++  bool known = false;
++  for (const auto &action : m_actions)
++    known = known || action.key == key;
++  const auto runtime = runtimeDir();
++  if (!known || runtime.isEmpty())
++    return false;
++  const auto dir = runtime + QStringLiteral("/extras-actions");
++  if (!QDir().mkpath(dir))
++    return false;
++  QSaveFile file(dir + QLatin1Char('/') + key);
++  if (!file.open(QIODevice::WriteOnly))
++    return false;
++  file.write(QByteArray::number(QDateTime::currentSecsSinceEpoch()) + '\n');
++  return file.commit();
++}
+diff --git a/src/lib/gui/ExtrasConfig.h b/src/lib/gui/ExtrasConfig.h
+new file mode 100644
+index 000000000..207597107
+--- /dev/null
++++ b/src/lib/gui/ExtrasConfig.h
+@@ -0,0 +1,141 @@
++/*
++ * Deskflow -- mouse and keyboard sharing utility
++ * Local addition: switches for the helpers that run next to Deskflow.
++ * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
++ */
++
++#pragma once
++
++#include <QColor>
++#include <QJsonObject>
++#include <QJsonValue>
++#include <QList>
++#include <QObject>
++#include <QStringList>
++
++class QFileSystemWatcher;
++class QTimer;
++
++/**
++ * @brief Switches for the helpers that run next to Deskflow (clipsync, second-screen,
++ * deskbond).
++ *
++ * The helpers describe what can be switched in extras-catalog.json, which the
++ * deskbond service writes into this app's config folder. The user's choices are kept
++ * in extras.json next to it, and the helpers follow that file. Each helper reports how it is
++ * doing in $XDG_RUNTIME_DIR/app/<app id>/extras-status/<helper>.json, and buttons such as
++ * "Unstick keys" leave a request file in .../extras-actions/ for the service to act on.
++ */
++class ExtrasConfig : public QObject
++{
++  Q_OBJECT
++
++public:
++  struct Choice
++  {
++    QString value;
++    QString label;
++  };
++
++  struct Row
++  {
++    QString key;
++    QString label;
++    QString shortLabel;     // the label inside its section's window page ("Music" for "Pill: music")
++    QString group;          // a heading for parts of a section, such as "Tabs"
++    QString help;
++    QString locked;         // not empty: can't be switched, and this says why
++    QStringList machines;   // empty: one switch for both computers
++    QList<Choice> choices;  // not empty: a choice instead of a switch
++    QJsonValue defaultValue;
++  };
++
++  struct Section
++  {
++    QString title;
++    QString iconSvg;  // a symbolic icon, drawn in the window's colours
++    QString master;   // not empty: the key of the row that switches the whole section
++    QList<Row> rows;
++  };
++
++  struct Action
++  {
++    QString key;
++    QString label;
++    QString help;
++    QString iconSvg;
++  };
++
++  explicit ExtrasConfig(QObject *parent = nullptr);
++
++  bool available() const
++  {
++    return !m_sections.isEmpty();
++  }
++  const QList<Section> &sections() const
++  {
++    return m_sections;
++  }
++  const QList<Action> &actions() const
++  {
++    return m_actions;
++  }
++  QString machineName(const QString &machine) const;
++
++  bool isOn(const Row &row, const QString &machine = {}) const;
++  QString choice(const Row &row) const;
++  void setOn(const Row &row, const QString &machine, bool on);
++  void setChoice(const Row &row, const QString &value);
++
++  /// What the helpers last said about a row ("" when nothing recent), and whether that is a problem.
++  QString status(const QString &key, const QString &machine = {}, bool *problem = nullptr) const;
++  /// When no helper has reported for a while: the service isn't running.
++  bool helpersRunning() const;
++  /// The window's colours for the keyboard's four zones (right, centre, left, WASD): the user's keyboard
++  /// colours, else the desktop's accent; empty when the helpers say neither.
++  QList<QColor> themeColors() const;
++  // The desktop look's colours for this window while its part is on, else empty.
++  QJsonObject themeLook() const
++  {
++    return m_theme.value(QStringLiteral("look")).toObject();
++  }
++  /// The saved switches could not be read: the window shows the defaults until a switch is changed.
++  bool settingsBroken() const
++  {
++    return m_settingsBroken;
++  }
++
++  bool runAction(const QString &key);
++
++  QString settingsFile() const;
++  QString catalogFile() const;
++  QString runtimeDir() const;
++
++Q_SIGNALS:
++  void changed();
++  void catalogChanged();
++
++private:
++  void scheduleReload();
++  void reload();
++  bool loadCatalog();
++  void loadSettings();
++  bool loadStatus();
++  QList<QColor> themeDesktop() const;
++  bool save();
++  void watchPaths();
++
++  QList<Section> m_sections;
++  QList<Action> m_actions;
++  QJsonObject m_machineNames;
++  QByteArray m_catalogData;
++  QJsonObject m_settings;
++  QByteArray m_settingsData;
++  QJsonObject m_status; // status key -> {"text", "problem"}
++  QJsonObject m_theme;  // {"zones": [4 x "rrggbb"] or null, "desktop": "rrggbb" or null}
++  bool m_helpersRunning = false;
++  bool m_settingsBroken = false;
++  QFileSystemWatcher *m_watcher = nullptr;
++  QTimer *m_reloadTimer = nullptr;
++  QTimer *m_statusTimer = nullptr;
++};
+diff --git a/src/lib/gui/MainWindow.cpp b/src/lib/gui/MainWindow.cpp
+index 2f50f65f1..8d1308909 100644
+--- a/src/lib/gui/MainWindow.cpp
++++ b/src/lib/gui/MainWindow.cpp
+@@ -13,8 +13,10 @@
+ #include "Diagnostic.h"
+ #include "StyleUtils.h"
+ 
++#include "ExtrasConfig.h"
+ #include "dialogs/AboutDialog.h"
+ #include "dialogs/ClientConfigDialog.h"
++#include "dialogs/ExtrasDialog.h"
+ #include "dialogs/FingerprintDialog.h"
+ #include "dialogs/HelpDialog.h"
+ #include "dialogs/ServerConfigDialog.h"
+@@ -672,10 +674,17 @@ void MainWindow::createMenuBar()
+   m_menuHelp->addAction(m_actionAbout);
+   m_menuHelp->addAction(m_actionShowHelp);
+ 
++  m_extras = new ExtrasConfig(this);
++  m_menuExtras = new QMenu(tr("E&xtras"), this);
++  m_trayExtras = new QMenu(tr("Extras"), this);
++  // Queued: a menu action's own toggle leads here, and the rebuild deletes that action.
++  connect(m_extras, &ExtrasConfig::changed, this, &MainWindow::rebuildExtrasMenus, Qt::QueuedConnection);
++
+   auto menuBar = new QMenuBar(this);
+   menuBar->addMenu(m_menuFile);
+   menuBar->addMenu(m_menuEdit);
+   menuBar->addMenu(m_menuView);
++  menuBar->addMenu(m_menuExtras);
+   menuBar->addMenu(m_menuHelp);
+ 
+   setMenuBar(menuBar);
+@@ -689,12 +698,123 @@ void MainWindow::setupTrayIcon()
+   );
+   trayMenu->insertSeparator(m_actionMinimize);
+   trayMenu->insertSeparator(m_actionTrayQuit);
++  trayMenu->insertMenu(m_actionMinimize, m_trayExtras);
++  trayMenu->insertSeparator(m_actionMinimize);
+   m_trayIcon->setContextMenu(trayMenu);
++  rebuildExtrasMenus();
+ 
+   setTrayIcon();
+   m_trayIcon->show();
+ }
+ 
++void MainWindow::rebuildExtrasMenus()
++{
++  populateExtrasMenu(m_menuExtras);
++  if (m_trayExtras)
++    populateExtrasMenu(m_trayExtras);
++}
++
++void MainWindow::populateExtrasMenu(QMenu *menu)
++{
++  // Qt numbers tray menu items with 16-bit ids that wrap around. Rebuilding this menu on every status update used
++  // them up until new items took the ids of the tray's own items, and GNOME showed mixed-up labels and ticks.
++  // So the menu is rebuilt only when what it shows changes; otherwise only the ticks move, in place.
++  // shortcut: each rebuild still spends ~50 ids, so ~1300 real changes in one run would wrap again; reuse the
++  // actions if that ever happens.
++  struct Switch
++  {
++    ExtrasConfig::Row row;
++    QString machine, label, id;
++  };
++  // A section's switches, its master first; locked rows and choices only appear in the Extras window.
++  const auto switchesOf = [this](const ExtrasConfig::Section &section) {
++    QList<Switch> list;
++    for (const auto &row : section.rows) {
++      if (!row.locked.isEmpty() || !row.choices.isEmpty())
++        continue;
++      const auto machines = row.machines.isEmpty() ? QStringList{QString()} : row.machines;
++      for (int i = 0; i < machines.size(); ++i) {
++        const auto &machine = machines.at(i);
++        const auto label =
++            machine.isEmpty() ? row.label : QStringLiteral("%1 (%2)").arg(row.label, m_extras->machineName(machine));
++        Switch entry{row, machine, label, row.key + QLatin1Char('@') + machine};
++        if (row.key == section.master)
++          list.insert(i, entry);
++        else
++          list.append(entry);
++      }
++    }
++    return list;
++  };
++
++  QString shape = m_extras->available() ? QStringLiteral("up") : QStringLiteral("down");
++  QHash<QString, bool> ticks;
++  for (const auto &section : m_extras->sections()) {
++    shape += QLatin1Char('\n') + section.title + QLatin1Char('\t') + section.master;
++    for (const auto &entry : switchesOf(section)) {
++      shape += QLatin1Char('\t') + entry.id + QLatin1Char('\t') + entry.label;
++      ticks.insert(entry.id, m_extras->isOn(entry.row, entry.machine));
++    }
++  }
++  for (const auto &extraAction : m_extras->actions())
++    shape += QLatin1Char('\n') + extraAction.key + QLatin1Char('\t') + extraAction.label;
++
++  if (menu->property("extrasShape").toString() == shape) {
++    for (auto *action : menu->findChildren<QAction *>())
++      if (const auto id = action->data().toString(); ticks.contains(id))
++        action->setChecked(ticks.value(id));
++    return;
++  }
++  menu->setProperty("extrasShape", shape);
++
++  // The submenus belong to this menu, and clear() keeps them: they go first.
++  for (auto *submenu : menu->findChildren<QMenu *>(Qt::FindDirectChildrenOnly))
++    submenu->deleteLater();
++  menu->clear();
++  if (!m_extras->available()) {
++    menu->addAction(tr("Extras service not running"))->setEnabled(false);
++  }
++  // One submenu per feature: its master switch first, then its parts.
++  for (const auto &section : m_extras->sections()) {
++    auto submenu = menu->addMenu(section.title);
++    const auto switches = switchesOf(section);
++    for (qsizetype i = 0; i < switches.size(); ++i) {
++      const auto &entry = switches.at(i);
++      auto action = submenu->addAction(entry.label);
++      action->setCheckable(true);
++      action->setChecked(ticks.value(entry.id));
++      action->setData(entry.id);
++      connect(action, &QAction::triggered, this, [this, row = entry.row, machine = entry.machine](bool on) {
++        m_extras->setOn(row, machine, on);
++      });
++      if (entry.row.key == section.master && i + 1 < switches.size() && switches.at(i + 1).row.key != section.master)
++        submenu->addSeparator();
++    }
++    submenu->menuAction()->setEnabled(!submenu->isEmpty());
++  }
++  if (!m_extras->actions().isEmpty()) {
++    auto fixes = menu->addMenu(tr("Quick fixes"));
++    for (const auto &extraAction : m_extras->actions()) {
++      connect(fixes->addAction(extraAction.label), &QAction::triggered, this, [this, key = extraAction.key] {
++        m_extras->runAction(key);
++      });
++    }
++  }
++  menu->addSeparator();
++  connect(menu->addAction(tr("Extras settings…")), &QAction::triggered, this, &MainWindow::openExtras);
++}
++
++void MainWindow::openExtras()
++{
++  if (!m_extrasDialog) {
++    m_extrasDialog = new ExtrasDialog(m_extras, this);
++    m_extrasDialog->setAttribute(Qt::WA_DeleteOnClose);
++  }
++  m_extrasDialog->show();
++  m_extrasDialog->raise();
++  m_extrasDialog->activateWindow();
++}
++
+ void MainWindow::applyConfig()
+ {
+   if (Settings::value(Settings::Gui::ShowVersionInTitle).toBool()) {
+diff --git a/src/lib/gui/MainWindow.h b/src/lib/gui/MainWindow.h
+index bd35e5756..14e65ed27 100644
+--- a/src/lib/gui/MainWindow.h
++++ b/src/lib/gui/MainWindow.h
+@@ -10,6 +10,7 @@
+ #pragma once
+ 
+ #include <QMainWindow>
++#include <QPointer>
+ #include <QProcess>
+ #include <QRegularExpression>
+ #include <QSystemTrayIcon>
+@@ -30,6 +31,8 @@ class QMenu;
+ class QLocalServer;
+ 
+ class DeskflowApplication;
++class ExtrasConfig;
++class ExtrasDialog;
+ class LogDock;
+ class StatusBar;
+ 
+@@ -114,6 +117,9 @@ private:
+ 
+   void createMenuBar();
+   void setupTrayIcon();
++  void populateExtrasMenu(QMenu *menu);
++  void rebuildExtrasMenus();
++  void openExtras();
+   void applyConfig();
+   void setTrayIcon();
+   void handleUnrecognisedClient(const QString &clientName);
+@@ -191,6 +197,12 @@ private:
+   QMenu *m_menuView = nullptr;
+   QMenu *m_menuHelp = nullptr;
+ 
++  // Local addition: switches for the helpers next to Deskflow (clipsync, deskbond)
++  ExtrasConfig *m_extras = nullptr;
++  QMenu *m_menuExtras = nullptr;
++  QMenu *m_trayExtras = nullptr;
++  QPointer<ExtrasDialog> m_extrasDialog;
++
+   // Window Actions
+   QAction *m_actionAbout = nullptr;
+   QAction *m_actionMinimize = nullptr;
+diff --git a/src/lib/gui/dialogs/ExtrasDialog.cpp b/src/lib/gui/dialogs/ExtrasDialog.cpp
+new file mode 100644
+index 000000000..bb2e41840
+--- /dev/null
++++ b/src/lib/gui/dialogs/ExtrasDialog.cpp
+@@ -0,0 +1,1236 @@
++/*
++ * Deskflow -- mouse and keyboard sharing utility
++ * Local addition: the Extras window, where the helpers next to Deskflow are switched on and off.
++ * A dark tile per feature on the left, the chosen feature's switches on the right, all drawn in the
++ * colours of the laptop's keyboard (the helpers pass them on), or the desktop's accent.
++ * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
++ */
++
++#include "ExtrasDialog.h"
++
++#include <QAbstractButton>
++#include <QBuffer>
++#include <QComboBox>
++#include <QFrame>
++#include <QGraphicsDropShadowEffect>
++#include <QGraphicsOpacityEffect>
++#include <QGridLayout>
++#include <QHBoxLayout>
++#include <QImageReader>
++#include <QKeyEvent>
++#include <QLabel>
++#include <QPainter>
++#include <QPainterPath>
++#include <QPushButton>
++#include <QResizeEvent>
++#include <QScrollArea>
++#include <QSignalBlocker>
++#include <QVBoxLayout>
++#include <QWheelEvent>
++
++#include <functional>
++
++namespace {
++
++QColor rgb(QRgb value)
++{
++  return QColor::fromRgb(value);
++}
++
++// The window's colours: its own dark ones, or the desktop look's while that part is on (see tonesOf).
++struct Tones
++{
++  QRgb background = 0x0c0c10, text = 0xffffff, dim = 0xa0a0ac, caption = 0x8a8a96, offFill = 0x2a2a33,
++       offBorder = 0x3a3a46, soft = 0xbbbbc4, knobOff = 0x77777f, onAccent = 0xffffff, tileTop = 0x1d1d25,
++       tileBottom = 0x121217, tileLine = 0x262630, chipLine = 0x33333d, field = 0x15151b, fieldText = 0xe6e6e6,
++       buttonText = 0xdddde4, separator = 0x22222a, drawerLine = 0x2c2c36, iconOff = 0x66666e;
++  QColor drawer = QColor(20, 20, 26, 235);
++  bool operator==(const Tones &) const = default;
++};
++Tones g_tones;
++const QRgb &kBackground = g_tones.background;
++const QRgb &kText = g_tones.text;
++const QRgb &kDim = g_tones.dim;
++const QRgb &kCaption = g_tones.caption;
++const QRgb &kOffFill = g_tones.offFill;
++const QRgb &kOffBorder = g_tones.offBorder;
++const QRgb kGreen = 0x4fd17a;
++const QRgb kGrey = 0x77767b;
++const QRgb kAmber = 0xf5c211;
++
++// Toward the text colour: lighter on dark looks, darker on the light one.
++QColor towardText(const QColor &c, qreal share)
++{
++  const auto t = QColor::fromRgb(g_tones.text);
++  return QColor::fromRgbF(
++      c.redF() + (t.redF() - c.redF()) * share, c.greenF() + (t.greenF() - c.greenF()) * share,
++      c.blueF() + (t.blueF() - c.blueF()) * share
++  );
++}
++
++QRgb mixRgb(QRgb a, QRgb b, qreal share)
++{
++  const auto at = [share](int x, int y) { return qRound(x + (y - x) * share); };
++  return qRgb(at(qRed(a), qRed(b)), at(qGreen(a), qGreen(b)), at(qBlue(a), qBlue(b))) & 0xffffff;
++}
++
++// The desktop look's colours (from the helpers' status file): anything missing or unreadable keeps its own.
++Tones tonesOf(const QJsonObject &look)
++{
++  Tones t;
++  const auto get = [&look](const char *key, QRgb fallback) {
++    const QColor c(look.value(QLatin1String(key)).toString());
++    return c.isValid() ? c.rgb() & 0xffffff : fallback;
++  };
++  t.background = get("bg", t.background);
++  t.text = get("text", t.text);
++  t.dim = get("dim", t.dim);
++  const auto surface = get("surface", t.tileTop);
++  const auto line = get("line", t.offBorder);
++  t.caption = mixRgb(t.dim, t.background, 0.2);
++  t.offFill = get("raised", t.offFill);
++  t.offBorder = t.tileLine = t.chipLine = t.separator = t.drawerLine = line;
++  t.soft = mixRgb(t.text, t.dim, 0.5);
++  t.knobOff = look.value(QStringLiteral("dark")).toBool(true) ? mixRgb(t.dim, t.background, 0.15) : 0xffffff;
++  t.onAccent = get("onAccent", t.onAccent);
++  t.tileTop = t.field = surface;
++  t.tileBottom = mixRgb(surface, t.background, 0.5);
++  t.fieldText = t.buttonText = t.text;
++  t.iconOff = t.dim;
++  t.drawer = QColor::fromRgb(surface);
++  t.drawer.setAlpha(235);
++  return t;
++}
++
++QPalette toned(QPalette pal)
++{
++  pal.setColor(QPalette::Window, QColor::fromRgb(g_tones.background));
++  pal.setColor(QPalette::WindowText, QColor::fromRgb(g_tones.text));
++  pal.setColor(QPalette::Base, QColor::fromRgb(g_tones.field));
++  pal.setColor(QPalette::AlternateBase, QColor::fromRgb(g_tones.tileTop));
++  pal.setColor(QPalette::Text, QColor::fromRgb(g_tones.fieldText));
++  pal.setColor(QPalette::Button, QColor::fromRgb(g_tones.tileTop));
++  pal.setColor(QPalette::ButtonText, QColor::fromRgb(g_tones.text));
++  pal.setColor(QPalette::ToolTipBase, QColor::fromRgb(g_tones.field));
++  pal.setColor(QPalette::ToolTipText, QColor::fromRgb(g_tones.fieldText));
++  pal.setColor(QPalette::PlaceholderText, QColor::fromRgb(g_tones.caption));
++  pal.setColor(QPalette::HighlightedText, QColor::fromRgb(g_tones.onAccent));
++  return pal;
++}
++
++QColor withAlpha(QColor c, int alpha)
++{
++  c.setAlpha(alpha);
++  return c;
++}
++
++QString cssRgba(const QColor &c, qreal alpha)
++{
++  return QStringLiteral("rgba(%1,%2,%3,%4)").arg(c.red()).arg(c.green()).arg(c.blue()).arg(alpha);
++}
++
++// A symbolic icon in one colour. The helpers send the SVG itself: this app's sandbox has other icons.
++QPixmap tinted(const QString &svg, int size, const QColor &color, qreal dpr)
++{
++  if (svg.isEmpty())
++    return {};
++  QByteArray data = svg.toUtf8();
++  QBuffer buffer(&data);
++  QImageReader reader(&buffer, "svg");
++  const int pixels = qRound(size * dpr);
++  reader.setScaledSize(QSize(pixels, pixels));
++  QImage image = reader.read();
++  if (image.isNull())
++    return {};
++  image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
++  QPainter painter(&image);
++  painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
++  painter.fillRect(image.rect(), color);
++  painter.end();
++  image.setDevicePixelRatio(dpr);
++  return QPixmap::fromImage(image);
++}
++
++void setIcon(QLabel *label, const QString &svg, int size, const QColor &color)
++{
++  label->setFixedSize(size, size);
++  label->setPixmap(tinted(svg, size, color, label->devicePixelRatioF()));
++}
++
++QFont styled(const QFont &base, int pixels, int weight, qreal spacing = 0)
++{
++  QFont font(base);
++  font.setPixelSize(pixels);
++  font.setWeight(QFont::Weight(weight));
++  if (spacing != 0)
++    font.setLetterSpacing(QFont::AbsoluteSpacing, spacing);
++  return font;
++}
++
++void setColor(QLabel *label, const QColor &color)
++{
++  // A style sheet, not the palette: the window's own style sheet puts saved palettes back each time it is set.
++  label->setProperty("textColor", color);
++  label->setStyleSheet(QStringLiteral("color: %1;").arg(color.name()));
++}
++
++QLabel *makeLabel(const QString &text, const QFont &font, QRgb color, QWidget *parent, bool wrap = false)
++{
++  auto label = new QLabel(text, parent);
++  label->setFont(font);
++  setColor(label, rgb(color));
++  label->setWordWrap(wrap);
++  return label;
++}
++
++void setDot(QLabel *dot, QRgb color)
++{
++  dot->setFixedSize(8, 8);
++  dot->setStyleSheet(QStringLiteral("background: %1; border-radius: 4px;").arg(rgb(color).name()));
++}
++
++// A picker that the mouse wheel only changes once it has been clicked. Otherwise scrolling the
++// window would change whichever picker passes under the pointer; the wheel scrolls the window.
++class PickerBox : public QComboBox
++{
++public:
++  explicit PickerBox(QWidget *parent) : QComboBox(parent)
++  {
++    setFocusPolicy(Qt::StrongFocus);
++  }
++
++protected:
++  void wheelEvent(QWheelEvent *event) override
++  {
++    if (!hasFocus()) {
++      event->ignore(); // goes on to the scroll area
++      return;
++    }
++    QComboBox::wheelEvent(event);
++  }
++  void paintEvent(QPaintEvent *event) override
++  {
++    QComboBox::paintEvent(event);
++    QPainter p(this); // the style sheet hides the style's arrow: draw a chevron instead
++    p.setRenderHint(QPainter::Antialiasing);
++    QPen pen(rgb(g_tones.soft), 1.6);
++    pen.setCapStyle(Qt::RoundCap);
++    pen.setJoinStyle(Qt::RoundJoin);
++    p.setPen(pen);
++    const QPointF c(width() - 16, height() / 2.0);
++    p.drawPolyline(QList<QPointF>{c + QPointF(-4, -2), c + QPointF(0, 2), c + QPointF(4, -2)});
++  }
++};
++
++class ColorButton : public QAbstractButton
++{
++public:
++  explicit ColorButton(QWidget *parent) : QAbstractButton(parent)
++  {
++    setCheckable(true);
++    setFocusPolicy(Qt::StrongFocus);
++    setCursor(Qt::PointingHandCursor);
++  }
++  void setColor(const QColor &color)
++  {
++    m_color = color;
++    update();
++  }
++
++protected:
++  QColor m_color = rgb(0xb34cb3);
++};
++
++// An on/off switch: a square knob that slides into the colour when on.
++class Toggle : public ColorButton
++{
++public:
++  explicit Toggle(QWidget *parent) : ColorButton(parent)
++  {
++    setFixedSize(46, 22);
++  }
++
++protected:
++  void paintEvent(QPaintEvent *) override
++  {
++    QPainter p(this);
++    p.setRenderHint(QPainter::Antialiasing);
++    if (!isEnabled())
++      p.setOpacity(0.4);
++    const bool on = isChecked();
++    const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
++    QColor border = on ? towardText(m_color, 0.35) : rgb(kOffBorder);
++    if (hasFocus())
++      border = towardText(m_color, 0.7);
++    p.setPen(QPen(border, hasFocus() ? 2 : 1));
++    p.setBrush(on ? m_color : rgb(kOffFill));
++    p.drawRoundedRect(r, 4, 4);
++    p.setPen(Qt::NoPen);
++    p.setBrush(on ? rgb(g_tones.onAccent) : rgb(g_tones.knobOff));
++    const qreal knob = 17;
++    p.drawRoundedRect(QRectF(on ? r.right() - 3 - knob : r.left() + 3, r.top() + 3, knob, r.height() - 6), 2, 2);
++  }
++};
++
++// A part that can be switched, shown as a small labelled box with a tick when on.
++class Chip : public ColorButton
++{
++public:
++  Chip(const QString &text, QWidget *parent) : ColorButton(parent)
++  {
++    setText(text);
++    setMinimumHeight(34);
++    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
++  }
++  QSize sizeHint() const override
++  {
++    return {fontMetrics().horizontalAdvance(text()) + 42, 34};
++  }
++  QSize minimumSizeHint() const override
++  {
++    return {80, 34};
++  }
++
++protected:
++  void paintEvent(QPaintEvent *) override
++  {
++    QPainter p(this);
++    p.setRenderHint(QPainter::Antialiasing);
++    const bool on = isChecked();
++    const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
++    QColor border = on ? withAlpha(m_color, 190) : rgb(g_tones.chipLine);
++    if (hasFocus())
++      border = towardText(m_color, 0.7);
++    p.setPen(QPen(border, hasFocus() ? 2 : 1));
++    p.setBrush(on ? withAlpha(m_color, 46) : QColor(Qt::transparent));
++    p.drawRoundedRect(r, 5, 5);
++    if (on) {
++      QPen tick(towardText(m_color, 0.45), 1.8);
++      tick.setCapStyle(Qt::RoundCap);
++      tick.setJoinStyle(Qt::RoundJoin);
++      p.setPen(tick);
++      p.setBrush(Qt::NoBrush);
++      const qreal y = r.center().y();
++      QPainterPath path;
++      path.moveTo(r.left() + 10, y);
++      path.lineTo(r.left() + 13.5, y + 3.5);
++      path.lineTo(r.left() + 19.5, y - 3.5);
++      p.drawPath(path);
++    }
++    p.setPen(on ? rgb(g_tones.text) : rgb(g_tones.soft));
++    const QRectF textRect = r.adjusted(27, 0, -8, 0);
++    p.drawText(
++        textRect, Qt::AlignVCenter | Qt::AlignLeft,
++        fontMetrics().elidedText(text(), Qt::ElideRight, int(textRect.width()))
++    );
++  }
++};
++
++// One feature on the left: picks what the side panel shows.
++class FeatureTile : public QWidget
++{
++public:
++  explicit FeatureTile(QWidget *parent = nullptr) : QWidget(parent)
++  {
++    setFocusPolicy(Qt::StrongFocus);
++    setCursor(Qt::PointingHandCursor);
++    setFixedHeight(150);
++    setMinimumWidth(150);
++    m_glow = new QGraphicsDropShadowEffect(this);
++    m_glow->setOffset(0, 0);
++    setGraphicsEffect(m_glow);
++  }
++  std::function<void()> activated;
++
++  void setLook(const QColor &color, bool on, bool selected)
++  {
++    m_color = color;
++    m_on = on;
++    m_selected = selected;
++    m_glow->setEnabled(on || selected);
++    m_glow->setBlurRadius(selected ? 34 : 26);
++    m_glow->setColor(withAlpha(color, selected ? 95 : 48));
++    update();
++  }
++
++protected:
++  void paintEvent(QPaintEvent *) override
++  {
++    QPainter p(this);
++    p.setRenderHint(QPainter::Antialiasing);
++    const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
++    QPainterPath shape;
++    shape.addRoundedRect(r, 8, 8);
++    QLinearGradient fill(r.topLeft(), r.bottomRight());
++    fill.setColorAt(0, rgb(g_tones.tileTop));
++    fill.setColorAt(1, rgb(g_tones.tileBottom));
++    p.fillPath(shape, fill);
++    if (m_on) {
++      p.save();
++      p.setClipPath(shape);
++      p.fillRect(QRectF(r.left(), r.top(), 3, r.height()), m_color);
++      p.restore();
++    }
++    QColor border = m_selected ? towardText(m_color, 0.35) : m_on ? withAlpha(m_color, 140) : rgb(g_tones.tileLine);
++    if (hasFocus())
++      border = towardText(m_color, 0.7);
++    p.setPen(QPen(border, (m_selected || hasFocus()) ? 2 : 1));
++    p.setBrush(Qt::NoBrush);
++    p.drawPath(shape);
++  }
++  void mousePressEvent(QMouseEvent *event) override
++  {
++    if (event->button() == Qt::LeftButton && activated)
++      activated();
++    else
++      QWidget::mousePressEvent(event);
++  }
++  void keyPressEvent(QKeyEvent *event) override
++  {
++    const auto key = event->key();
++    if ((key == Qt::Key_Space || key == Qt::Key_Return || key == Qt::Key_Enter) && activated)
++      activated();
++    else
++      QWidget::keyPressEvent(event);
++  }
++  void focusInEvent(QFocusEvent *event) override
++  {
++    update();
++    QWidget::focusInEvent(event);
++  }
++  void focusOutEvent(QFocusEvent *event) override
++  {
++    update();
++    QWidget::focusOutEvent(event);
++  }
++
++private:
++  QGraphicsDropShadowEffect *m_glow = nullptr;
++  QColor m_color;
++  bool m_on = false;
++  bool m_selected = false;
++};
++
++// A quick fix button whose label is cut with … when the window is narrow, so it never forces it wider.
++class FixButton : public QPushButton
++{
++public:
++  FixButton(const QString &text, QWidget *parent) : QPushButton(text, parent), m_full(text)
++  {
++    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
++    setMinimumWidth(120);
++    setAccessibleName(text);
++  }
++
++protected:
++  void resizeEvent(QResizeEvent *event) override
++  {
++    QPushButton::resizeEvent(event);
++    const int room = width() - iconSize().width() - 40; // padding, border and the icon's gap
++    setText(fontMetrics().elidedText(m_full, Qt::ElideRight, qMax(room, 10)));
++  }
++
++private:
++  QString m_full;
++};
++
++// One line of text, cut with … when it doesn't fit; the whole text is in the tooltip.
++class ElidedLabel : public QLabel
++{
++public:
++  using QLabel::QLabel;
++  QSize minimumSizeHint() const override
++  {
++    return {10, QLabel::minimumSizeHint().height()};
++  }
++  QSize sizeHint() const override
++  {
++    return {10, QLabel::sizeHint().height()};
++  }
++
++protected:
++  void paintEvent(QPaintEvent *) override
++  {
++    QPainter p(this);
++    p.setPen(palette().color(QPalette::WindowText));
++    p.drawText(rect(), Qt::AlignLeft | Qt::AlignVCenter, fontMetrics().elidedText(text(), Qt::ElideRight, width()));
++  }
++};
++
++// A widget that is only drawn: the logo and the coloured line under the top bar.
++class Painted : public QWidget
++{
++public:
++  using QWidget::QWidget;
++  std::function<void(QPainter &, const QRect &)> paint;
++
++protected:
++  void paintEvent(QPaintEvent *) override
++  {
++    QPainter p(this);
++    p.setRenderHint(QPainter::Antialiasing);
++    if (paint)
++      paint(p, rect());
++  }
++};
++
++bool isSwitch(const ExtrasConfig::Row &row)
++{
++  return row.locked.isEmpty() && row.choices.isEmpty();
++}
++
++bool isPlainSwitch(const ExtrasConfig::Row &row)
++{
++  return isSwitch(row) && row.machines.isEmpty();
++}
++
++} // namespace
++
++ExtrasDialog::ExtrasDialog(ExtrasConfig *config, QWidget *parent) : QDialog(parent), m_config{config}
++{
++  setWindowTitle(tr("Extras"));
++  setObjectName(QStringLiteral("ExtrasDialog"));
++  resize(1240, 800);
++  setMinimumSize(980, 600);
++
++  QFont base = font();
++  base.setFamilies({QStringLiteral("Inter"), QStringLiteral("Ubuntu Sans"), base.family()});
++  setFont(base);
++
++  // Until the helpers say otherwise: this app's own accent colour.
++  const auto fallback = palette().color(QPalette::Highlight);
++  m_zones = {fallback, fallback, fallback, fallback};
++
++  // Dark whatever the desktop's theme: popups and tooltips follow this.
++  setPalette(toned(palette()));
++
++  auto layout = new QVBoxLayout(this);
++  layout->setContentsMargins(0, 0, 0, 0);
++  layout->setSpacing(0);
++
++  auto top = new QWidget(this);
++  top->setFixedHeight(64);
++  auto topLayout = new QHBoxLayout(top);
++  topLayout->setContentsMargins(28, 0, 28, 0);
++  topLayout->setSpacing(18);
++  auto logo = new Painted(top);
++  logo->setFixedSize(30, 30);
++  logo->paint = [this](QPainter &p, const QRect &r) {
++    const auto color = columnColor(1);
++    p.translate(QRectF(r).center());
++    p.rotate(45);
++    const QRectF square(-7.5, -7.5, 15, 15);
++    for (int i = 3; i >= 1; --i) {
++      p.setPen(QPen(withAlpha(color, 34), 3 + 2 * i));
++      p.drawRect(square);
++    }
++    p.setPen(QPen(color, 3));
++    p.drawRect(square);
++  };
++  m_logo = logo;
++  topLayout->addWidget(logo);
++  topLayout->addWidget(makeLabel(tr("EXTRAS"), styled(base, 17, 900, 5.4), kText, top));
++  topLayout->addStretch(1);
++  m_state = makeLabel({}, styled(base, 12, 600), kDim, top);
++  m_state->setTextFormat(Qt::RichText);
++  topLayout->addWidget(m_state);
++  layout->addWidget(top);
++
++  auto strip = new Painted(this);
++  strip->setFixedHeight(3);
++  strip->paint = [this](QPainter &p, const QRect &r) {
++    QLinearGradient line(r.topLeft(), r.topRight());
++    line.setColorAt(0, columnColor(0));
++    line.setColorAt(0.5, columnColor(1));
++    line.setColorAt(1, columnColor(2));
++    p.fillRect(r, line);
++  };
++  m_strip = strip;
++  layout->addWidget(strip);
++
++  m_notice = makeLabel({}, styled(base, 13, 600), kAmber, this, true);
++  m_notice->setContentsMargins(28, 12, 28, 0);
++  m_notice->hide();
++  layout->addWidget(m_notice);
++
++  auto main = new QHBoxLayout;
++  main->setContentsMargins(28, 22, 28, 26);
++  main->setSpacing(22);
++  m_left = new QScrollArea(this);
++  m_left->setWidgetResizable(true);
++  m_left->setFrameShape(QFrame::NoFrame);
++  m_left->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
++  m_left->viewport()->setAutoFillBackground(false);
++  main->addWidget(m_left, 1);
++
++  m_drawer = new QFrame(this);
++  m_drawer->setObjectName(QStringLiteral("extras-drawer"));
++  m_drawer->setFixedWidth(380);
++  auto drawer = new QVBoxLayout(m_drawer);
++  drawer->setContentsMargins(20, 20, 12, 14);
++  drawer->setSpacing(10);
++  auto head = new QHBoxLayout;
++  head->setContentsMargins(0, 0, 8, 0);
++  head->setSpacing(12);
++  m_drawerIcon = new QLabel(m_drawer);
++  m_drawerTitle = makeLabel({}, styled(base, 16, 900, 3.2), kText, m_drawer, true);
++  m_drawerMasterBox = new QWidget(m_drawer);
++  auto masterBox = new QHBoxLayout(m_drawerMasterBox);
++  masterBox->setContentsMargins(0, 0, 0, 0);
++  head->addWidget(m_drawerIcon);
++  head->addWidget(m_drawerTitle, 1);
++  head->addWidget(m_drawerMasterBox);
++  drawer->addLayout(head);
++  m_drawerHelp = makeLabel({}, styled(base, 13, 400), kDim, m_drawer, true);
++  m_drawerHelp->setContentsMargins(0, 0, 8, 0);
++  m_drawerNote = makeLabel({}, styled(base, 12, 600), kText, m_drawer, true);
++  m_drawerNote->setContentsMargins(0, 0, 8, 0);
++  drawer->addWidget(m_drawerHelp);
++  drawer->addWidget(m_drawerNote);
++  m_drawerScroll = new QScrollArea(m_drawer);
++  m_drawerScroll->setWidgetResizable(true);
++  m_drawerScroll->setFrameShape(QFrame::NoFrame);
++  m_drawerScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
++  m_drawerScroll->viewport()->setAutoFillBackground(false);
++  drawer->addWidget(m_drawerScroll, 1);
++  main->addWidget(m_drawer);
++  layout->addLayout(main, 1);
++
++  connect(m_config, &ExtrasConfig::catalogChanged, this, &ExtrasDialog::rebuild);
++  connect(m_config, &ExtrasConfig::changed, this, &ExtrasDialog::refresh);
++  rebuild();
++}
++
++void ExtrasDialog::paintEvent(QPaintEvent *)
++{
++  QPainter p(this);
++  p.fillRect(rect(), rgb(kBackground));
++  QRadialGradient glow(QPointF(0, 0), 900);
++  glow.setColorAt(0, withAlpha(columnColor(1), 52));
++  glow.setColorAt(0.6, withAlpha(columnColor(1), 0));
++  p.fillRect(rect(), glow);
++  QRadialGradient corner(QPointF(width(), height()), 700);
++  corner.setColorAt(0, withAlpha(columnColor(2), 38));
++  corner.setColorAt(0.6, withAlpha(columnColor(2), 0));
++  p.fillRect(rect(), corner);
++}
++
++QColor ExtrasDialog::columnColor(int column) const
++{
++  // Like the keyboard: the left column takes the left zone, the middle the centre, the right the right.
++  static const int zoneOfColumn[] = {2, 1, 0};
++  return m_zones.value(zoneOfColumn[qBound(0, column, 2)]);
++}
++
++QColor ExtrasDialog::sectionColor(int index) const
++{
++  return columnColor(index % 3);
++}
++
++QString ExtrasDialog::note(const ExtrasConfig::Row &row, bool *problem) const
++{
++  // What the helpers say, when it says more than the switch already shows.
++  *problem = false;
++  QStringList parts;
++  const auto machines = row.machines.isEmpty() ? QStringList{QString()} : row.machines;
++  for (const auto &machine : machines) {
++    bool bad = false;
++    const auto text = m_config->status(row.key, machine, &bad);
++    *problem = *problem || bad;
++    if (text.isEmpty() || (!bad && (text == QLatin1String("On") || text == QLatin1String("Off"))))
++      continue;
++    parts << (machine.isEmpty() ? text : QStringLiteral("%1: %2").arg(m_config->machineName(machine), text));
++  }
++  return parts.join(QStringLiteral(" · "));
++}
++
++QString ExtrasDialog::summary(const ExtrasConfig::Section &section, QString *dot, int *on, int *total) const
++{
++  *on = *total = 0;
++  if (!section.master.isEmpty()) {
++    ExtrasConfig::Row master;
++    for (const auto &row : section.rows) {
++      if (row.key == section.master)
++        master = row;
++      else if (isPlainSwitch(row)) {
++        ++*total;
++        *on += m_config->isOn(row) ? 1 : 0;
++      }
++    }
++    if (!m_config->isOn(master)) {
++      *dot = QStringLiteral("off");
++      return tr("Off");
++    }
++    bool problem = false;
++    const auto said = note(master, &problem);
++    *dot = problem ? QStringLiteral("problem") : QStringLiteral("on");
++    if (!said.isEmpty())
++      return said;
++    return *total ? tr("On · %1 of %2 parts on").arg(*on).arg(*total) : tr("On");
++  }
++  QString extra;
++  bool problem = false;
++  for (const auto &row : section.rows) {
++    if (!isSwitch(row))
++      continue;
++    for (const auto &machine : row.machines.isEmpty() ? QStringList{QString()} : row.machines) {
++      ++*total;
++      *on += m_config->isOn(row, machine) ? 1 : 0;
++    }
++    bool bad = false;
++    const auto said = note(row, &bad);
++    problem = problem || bad;
++    if (extra.isEmpty() && bad)
++      extra = said;
++  }
++  *dot = problem ? QStringLiteral("problem") : *on ? QStringLiteral("on") : QStringLiteral("off");
++  QString text = *on ? tr("%1 of %2 on").arg(*on).arg(*total) : tr("All off");
++  if (!extra.isEmpty())
++    text += QStringLiteral(" · ") + extra;
++  return text;
++}
++
++QAbstractButton *ExtrasDialog::addToggle(const ExtrasConfig::Row &row, const QString &machine, QWidget *parent)
++{
++  auto toggle = new Toggle(parent);
++  toggle->setObjectName(QStringLiteral("extras-%1%2").arg(row.key, machine.isEmpty() ? QString() : "-" + machine));
++  toggle->setAccessibleName(
++      machine.isEmpty() ? row.label : QStringLiteral("%1 (%2)").arg(row.label, m_config->machineName(machine))
++  );
++  connect(toggle, &QAbstractButton::toggled, this, [this, row, machine](bool on) {
++    m_config->setOn(row, machine, on);
++  });
++  return toggle;
++}
++
++void ExtrasDialog::rebuild()
++{
++  m_tiles.clear();
++  m_fixes.clear();
++  m_fixStatus = nullptr;
++  const auto &sections = m_config->sections();
++
++  auto page = new QWidget;
++  page->setObjectName(QStringLiteral("extras-page"));
++  auto layout = new QVBoxLayout(page);
++  layout->setContentsMargins(4, 4, 14, 4); // room for the tiles' glow and the scroll bar
++  layout->setSpacing(14);
++
++  if (sections.isEmpty()) {
++    layout->addWidget(makeLabel(
++        tr("Nothing to switch yet. The Extras service lists what can be switched when it starts, "
++           "and it hasn't done that on this computer."),
++        styled(font(), 14, 400), kDim, page, true
++    ));
++  } else {
++    auto grid = new QGridLayout;
++    grid->setSpacing(16);
++    for (int i = 0; i < sections.size(); ++i)
++      grid->addWidget(makeTile(i, i % 3), i / 3, i % 3);
++    for (int column = 0; column < 3; ++column)
++      grid->setColumnStretch(column, 1);
++    layout->addLayout(grid);
++  }
++
++  if (!m_config->actions().isEmpty()) {
++    layout->addSpacing(8);
++    layout->addWidget(makeLabel(tr("QUICK FIXES"), styled(font(), 11, 800, 2.2), kCaption, page));
++    auto fixes = new QGridLayout;
++    fixes->setSpacing(10);
++    int i = 0;
++    for (const auto &action : m_config->actions()) {
++      auto button = new FixButton(action.label.toUpper(), page);
++      button->setObjectName(QStringLiteral("extras-action-%1").arg(action.key));
++      button->setProperty("iconSvg", action.iconSvg);
++      button->setFont(styled(font(), 12, 800, 1.3));
++      button->setToolTip(action.help);
++      button->setCursor(Qt::PointingHandCursor);
++      button->setIconSize(QSize(14, 14));
++      button->setAutoDefault(false); // Enter elsewhere in the window must never unstick keys or clear things
++      connect(button, &QPushButton::clicked, this, [this, action] {
++        m_lastAction = action.key;
++        const bool asked = m_config->runAction(action.key);
++        if (!m_fixStatus)
++          return;
++        m_fixStatus->setText(asked ? tr("%1: asked…").arg(action.label) : tr("Couldn't ask the Extras service."));
++        setColor(m_fixStatus, rgb(asked ? kDim : kAmber));
++        m_fixStatus->show();
++      });
++      fixes->addWidget(button, i / 2, i % 2);
++      m_fixes << button;
++      ++i;
++    }
++    fixes->setColumnStretch(0, 1);
++    fixes->setColumnStretch(1, 1);
++    layout->addLayout(fixes);
++    m_fixStatus = makeLabel({}, styled(font(), 12, 600), kDim, page, true);
++    m_fixStatus->hide();
++    layout->addWidget(m_fixStatus);
++  }
++  layout->addStretch(1);
++  m_left->setWidget(page); // deletes the previous page
++
++  m_drawer->setVisible(!sections.isEmpty());
++  int index = 0;
++  for (int i = 0; i < sections.size(); ++i)
++    if (sections.at(i).title == m_selected)
++      index = i;
++  if (!sections.isEmpty()) {
++    showSection(index);
++  } else {
++    m_controls.clear();
++    m_masterToggle = nullptr;
++    m_parts = nullptr;
++    m_chipNotes = nullptr;
++    m_drawerScroll->setWidget(new QWidget);
++    applyColors();
++    refresh();
++  }
++}
++
++QWidget *ExtrasDialog::makeTile(int index, int column)
++{
++  Q_UNUSED(column)
++  const auto &section = m_config->sections().at(index);
++  auto tile = new FeatureTile;
++  tile->setObjectName(QStringLiteral("extras-tile-%1").arg(index));
++  tile->setAccessibleName(section.title);
++  tile->activated = [this, index] { showSection(index); };
++  auto grid = new QGridLayout(tile);
++  grid->setContentsMargins(18, 16, 16, 16);
++  grid->setHorizontalSpacing(8);
++  grid->setVerticalSpacing(5);
++
++  Tile t;
++  t.section = index;
++  t.widget = tile;
++  t.icon = new QLabel(tile);
++  grid->addWidget(t.icon, 0, 0, Qt::AlignLeft | Qt::AlignTop);
++  if (!section.master.isEmpty()) {
++    for (const auto &row : section.rows)
++      if (row.key == section.master)
++        t.toggle = addToggle(row, {}, tile);
++    grid->addWidget(t.toggle, 0, 1, Qt::AlignRight | Qt::AlignTop);
++  } else {
++    t.counter = new QLabel(tile);
++    t.counter->setTextFormat(Qt::RichText);
++    t.counter->setFont(styled(font(), 12, 700, 1.2));
++    grid->addWidget(t.counter, 0, 1, Qt::AlignRight | Qt::AlignTop);
++  }
++  grid->setRowStretch(1, 1);
++  grid->addWidget(makeLabel(section.title.toUpper(), styled(font(), 15, 800, 1.2), kText, tile, true), 2, 0, 1, 2);
++  auto line = new QHBoxLayout;
++  line->setSpacing(8);
++  t.dot = new QLabel(tile);
++  setDot(t.dot, kGrey);
++  t.status = new ElidedLabel(tile);
++  t.status->setFont(styled(font(), 12, 400));
++  setColor(t.status, rgb(kDim));
++  line->addWidget(t.dot, 0, Qt::AlignVCenter);
++  line->addWidget(t.status, 1);
++  grid->addLayout(line, 3, 0, 1, 2);
++  m_tiles << t;
++  return tile;
++}
++
++QWidget *ExtrasDialog::makeChips(const QList<ExtrasConfig::Row> &rows)
++{
++  auto box = new QWidget;
++  auto grid = new QGridLayout(box);
++  grid->setContentsMargins(0, 0, 0, 0);
++  grid->setSpacing(8);
++  bool twoColumns = true;
++  for (const auto &row : rows)
++    twoColumns = twoColumns && row.shortLabel.size() <= 16;
++  int i = 0;
++  for (const auto &row : rows) {
++    auto chip = new Chip(row.shortLabel, box);
++    chip->setObjectName(QStringLiteral("extras-%1").arg(row.key));
++    chip->setFont(styled(font(), 13, 500));
++    chip->setToolTip(row.help);
++    chip->setAccessibleName(row.label);
++    connect(chip, &QAbstractButton::toggled, this, [this, row](bool on) { m_config->setOn(row, {}, on); });
++    grid->addWidget(chip, twoColumns ? i / 2 : i, twoColumns ? i % 2 : 0);
++    Control control;
++    control.row = row;
++    control.button = chip;
++    m_controls << control;
++    m_chipRows << row;
++    ++i;
++  }
++  if (twoColumns) {
++    grid->setColumnStretch(0, 1);
++    grid->setColumnStretch(1, 1);
++  }
++  return box;
++}
++
++QWidget *ExtrasDialog::makeRow(const ExtrasConfig::Row &row)
++{
++  auto widget = new QWidget;
++  widget->setObjectName(QStringLiteral("extras-row-%1").arg(row.key));
++  auto layout = new QVBoxLayout(widget);
++  layout->setContentsMargins(0, 4, 0, 4);
++  layout->setSpacing(4);
++  auto top = new QHBoxLayout;
++  top->setSpacing(10);
++  top->addWidget(makeLabel(row.shortLabel, styled(font(), 14, 600), row.locked.isEmpty() ? kText : kDim, widget, true), 1);
++
++  Control control;
++  control.row = row;
++  if (!row.locked.isEmpty()) {
++    auto lock = makeLabel(tr("LOCKED"), styled(font(), 11, 800, 1.6), kCaption, widget);
++    lock->setToolTip(row.locked);
++    top->addWidget(lock, 0, Qt::AlignTop);
++  } else if (isPlainSwitch(row)) {
++    control.button = addToggle(row, {}, widget);
++    top->addWidget(control.button, 0, Qt::AlignTop);
++  }
++  layout->addLayout(top);
++  if (!row.help.isEmpty())
++    layout->addWidget(makeLabel(row.help, styled(font(), 12, 400), kDim, widget, true));
++  if (!row.locked.isEmpty())
++    layout->addWidget(makeLabel(row.locked, styled(font(), 12, 600), kAmber, widget, true));
++
++  if (!row.locked.isEmpty() || !row.choices.isEmpty()) {
++    // nothing to switch here
++  } else if (!row.machines.isEmpty()) {
++    auto line = new QHBoxLayout;
++    line->setSpacing(10);
++    for (const auto &machine : row.machines) {
++      line->addWidget(makeLabel(m_config->machineName(machine), styled(font(), 13, 600), kDim, widget));
++      Control perMachine;
++      perMachine.row = row;
++      perMachine.machine = machine;
++      perMachine.button = addToggle(row, machine, widget);
++      line->addWidget(perMachine.button);
++      line->addSpacing(14);
++      m_controls << perMachine;
++    }
++    line->addStretch(1);
++    layout->addLayout(line);
++  }
++  if (!row.locked.isEmpty()) {
++    // nothing to pick either
++  } else if (!row.choices.isEmpty()) {
++    auto combo = new PickerBox(widget);
++    combo->setObjectName(QStringLiteral("extras-%1").arg(row.key));
++    combo->setFont(styled(font(), 13, 400));
++    combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
++    combo->setMinimumContentsLength(16);
++    for (const auto &choice : row.choices)
++      combo->addItem(choice.label, choice.value);
++    connect(combo, &QComboBox::currentIndexChanged, this, [this, row, combo](int index) {
++      if (index >= 0)
++        m_config->setChoice(row, combo->itemData(index).toString());
++    });
++    control.combo = combo;
++    layout->addWidget(combo);
++  }
++  control.note = makeLabel({}, styled(font(), 12, 600), kText, widget, true);
++  control.note->hide();
++  layout->addWidget(control.note);
++  m_controls << control;
++  return widget;
++}
++
++void ExtrasDialog::showSection(int index)
++{
++  const auto &sections = m_config->sections();
++  if (index < 0 || index >= sections.size())
++    return;
++  const auto section = sections.at(index);
++  m_selected = section.title;
++  m_controls.clear();
++  m_chipRows.clear();
++  m_parts = nullptr;
++  m_chipNotes = nullptr;
++  m_master = {};
++  m_masterToggle = nullptr;
++
++  qDeleteAll(m_drawerMasterBox->findChildren<QWidget *>(Qt::FindDirectChildrenOnly));
++  m_drawerTitle->setText(section.title.toUpper());
++  m_drawerHelp->clear();
++  for (const auto &row : section.rows) {
++    if (row.key != section.master)
++      continue;
++    m_master = row;
++    m_masterToggle = addToggle(row, {}, m_drawerMasterBox);
++    m_drawerMasterBox->layout()->addWidget(m_masterToggle);
++    m_drawerHelp->setText(row.help);
++  }
++  m_drawerHelp->setVisible(!m_drawerHelp->text().isEmpty());
++
++  auto page = new QWidget;
++  page->setObjectName(QStringLiteral("extras-page"));
++  auto layout = new QVBoxLayout(page);
++  layout->setContentsMargins(0, 6, 10, 6);
++  layout->setSpacing(10);
++  auto addLine = [](QVBoxLayout *to, QWidget *parent) {
++    auto line = new QFrame(parent);
++    line->setObjectName(QStringLiteral("extras-line"));
++    to->addWidget(line);
++  };
++
++  if (!m_master.key.isEmpty()) {
++    m_parts = new QWidget(page);
++    auto parts = new QVBoxLayout(m_parts);
++    parts->setContentsMargins(0, 0, 0, 0);
++    parts->setSpacing(10);
++    // Plain switches become chips, under their group's caption; the rest get a row each.
++    QStringList groups;
++    QList<ExtrasConfig::Row> others;
++    for (const auto &row : section.rows) {
++      if (row.key == m_master.key)
++        continue;
++      if (isPlainSwitch(row) && !groups.contains(row.group))
++        groups << row.group;
++      else if (!isPlainSwitch(row))
++        others << row;
++    }
++    for (const auto &group : std::as_const(groups)) {
++      QList<ExtrasConfig::Row> rows;
++      for (const auto &row : section.rows)
++        if (row.key != m_master.key && isPlainSwitch(row) && row.group == group)
++          rows << row;
++      if (!group.isEmpty())
++        parts->addWidget(makeLabel(group.toUpper(), styled(font(), 11, 800, 2.2), kCaption, m_parts));
++      parts->addWidget(makeChips(rows));
++      parts->addSpacing(4);
++    }
++    m_chipNotes = makeLabel({}, styled(font(), 12, 600), kText, m_parts, true);
++    m_chipNotes->hide();
++    parts->addWidget(m_chipNotes);
++    for (int i = 0; i < others.size(); ++i) {
++      if (i > 0 || !groups.isEmpty())
++        addLine(parts, m_parts);
++      parts->addWidget(makeRow(others.at(i)));
++    }
++    auto dim = new QGraphicsOpacityEffect(m_parts);
++    dim->setOpacity(0.45);
++    dim->setEnabled(false);
++    m_parts->setGraphicsEffect(dim);
++    layout->addWidget(m_parts);
++  } else {
++    bool first = true;
++    for (const auto &row : section.rows) {
++      if (!first)
++        addLine(layout, page);
++      first = false;
++      layout->addWidget(makeRow(row));
++    }
++  }
++  layout->addStretch(1);
++  m_drawerScroll->setWidget(page); // deletes the previous page
++  applyColors();
++  refresh();
++}
++
++void ExtrasDialog::applyColors()
++{
++  const int selected = [this] {
++    const auto &sections = m_config->sections();
++    for (int i = 0; i < sections.size(); ++i)
++      if (sections.at(i).title == m_selected)
++        return i;
++    return 0;
++  }();
++  const auto accent = sectionColor(selected);
++  setStyleSheet(QStringLiteral(R"(
++QFrame#extras-drawer { background: %4; border: 1px solid %5; border-radius: 8px; }
++QWidget#extras-page { background: transparent; }
++QScrollArea { background: transparent; border: 0; }
++QScrollBar:vertical { background: transparent; width: 8px; margin: 0; }
++QScrollBar::handle:vertical { background: %6; border-radius: 4px; min-height: 30px; }
++QScrollBar::handle:vertical:hover { background: %1; }
++QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
++QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
++QComboBox { background: %7; color: %8; border: 1px solid %6; border-radius: 5px; padding: 5px 28px 5px 10px; }
++QComboBox:focus, QComboBox:on { border-color: %1; }
++QComboBox::drop-down { border: 0; width: 24px; }
++QComboBox QAbstractItemView { background: %7; color: %8; border: 1px solid %6;
++  selection-background-color: %2; outline: 0; }
++QPushButton { background: transparent; color: %9; border: 1px solid %6; border-radius: 5px;
++  padding: 9px 14px; text-align: left; }
++QPushButton:hover { border-color: %1; }
++QPushButton:focus { border: 2px solid %3; padding: 8px 13px; }
++QPushButton:pressed { background: %2; }
++QFrame#extras-line { background: %10; border: 0; min-height: 1px; max-height: 1px; }
++QToolTip { background: %7; color: %8; border: 1px solid %6; padding: 6px; }
++)")
++                    .arg(accent.name(), cssRgba(accent, 0.35), towardText(accent, 0.6).name(),
++                         cssRgba(g_tones.drawer, g_tones.drawer.alphaF()), rgb(g_tones.drawerLine).name(),
++                         rgb(g_tones.offBorder).name(), rgb(g_tones.field).name(), rgb(g_tones.fieldText).name(),
++                         rgb(g_tones.buttonText).name())
++                    .arg(rgb(g_tones.separator).name()));
++
++  for (const auto &control : std::as_const(m_controls))
++    if (control.button)
++      static_cast<ColorButton *>(control.button)->setColor(accent);
++  if (m_masterToggle)
++    static_cast<ColorButton *>(m_masterToggle)->setColor(accent);
++  if (selected < m_config->sections().size())
++    setIcon(m_drawerIcon, m_config->sections().at(selected).iconSvg, 22, towardText(accent, 0.3));
++  for (auto *fix : std::as_const(m_fixes))
++    fix->setIcon(QIcon(tinted(fix->property("iconSvg").toString(), 14, towardText(columnColor(1), 0.3), devicePixelRatioF())));
++  m_logo->update();
++  m_strip->update();
++  update();
++}
++
++void ExtrasDialog::refreshTile(const Tile &tile)
++{
++  const auto &section = m_config->sections().at(tile.section);
++  QString dot;
++  int on = 0;
++  int total = 0;
++  const auto text = summary(section, &dot, &on, &total);
++  const bool lit = dot != QLatin1String("off");
++  const auto color = sectionColor(tile.section);
++  static_cast<FeatureTile *>(tile.widget)->setLook(color, lit, section.title == m_selected);
++  setIcon(tile.icon, section.iconSvg, 38, lit ? towardText(color, 0.3) : rgb(g_tones.iconOff));
++  if (tile.toggle) {
++    const QSignalBlocker blocker(tile.toggle);
++    for (const auto &row : section.rows)
++      if (row.key == section.master)
++        tile.toggle->setChecked(m_config->isOn(row));
++    static_cast<ColorButton *>(tile.toggle)->setColor(color);
++  }
++  if (tile.counter) {
++    tile.counter->setVisible(total > 0);
++    tile.counter->setText(
++        QStringLiteral("<span style='font-size:22px; font-weight:900; color:%3'>%1</span>"
++                       "<span style='color:%4'>/%2 ON</span>")
++            .arg(on)
++            .arg(total)
++            .arg(rgb(g_tones.text).name(), rgb(g_tones.caption).name())
++    );
++  }
++  setDot(tile.dot, dot == QLatin1String("on") ? kGreen : dot == QLatin1String("problem") ? kAmber : kGrey);
++  tile.status->setText(text);
++  tile.status->setToolTip(text);
++}
++
++void ExtrasDialog::refresh()
++{
++  QString notice;
++  if (m_config->settingsBroken())
++    notice = tr("The saved switches can't be read (%1 is damaged), so this shows the defaults. The helpers "
++                "keep their last good settings until you change a switch here.")
++                 .arg(m_config->settingsFile());
++  else if (m_config->available() && !m_config->helpersRunning())
++    notice = tr("The helpers aren't reporting in: switches are saved, but nothing confirms them yet.");
++  m_notice->setText(notice);
++  m_notice->setVisible(!notice.isEmpty());
++
++  const auto stateDot = [](QRgb color) {
++    return QStringLiteral("<span style='color:%1'>●</span>&nbsp;&nbsp;").arg(rgb(color).name());
++  };
++  if (!m_config->available())
++    m_state->setText(stateDot(kGrey) + tr("Extras service not running"));
++  else if (!m_config->helpersRunning())
++    m_state->setText(stateDot(kAmber) + tr("Helpers not reporting"));
++  else
++    m_state->setText(stateDot(kGreen) + tr("Extras service running"));
++
++  const auto look = m_config->themeLook();
++  const QColor lookAccent(look.value(QStringLiteral("accent")).toString());
++  auto zones = look.isEmpty() || !lookAccent.isValid() ? m_config->themeColors() : QList<QColor>(4, lookAccent);
++  if (const auto tones = look.isEmpty() ? Tones{} : tonesOf(look); !(tones == g_tones)) {
++    const auto old = g_tones;
++    g_tones = tones;
++    // Labels keep the colour they were made with: move each from the old tone to the new one.
++    for (auto *label : findChildren<QLabel *>()) {
++      const auto color = label->property("textColor").value<QColor>();
++      for (const auto &[from, to] : {std::pair{old.text, g_tones.text}, {old.dim, g_tones.dim}, {old.caption, g_tones.caption}})
++        if (color == rgb(from)) {
++          setColor(label, rgb(to));
++          break;
++        }
++    }
++    setPalette(toned(palette()));
++    m_zones.clear(); // so the colours below are applied
++    for (auto *widget : findChildren<QWidget *>())
++      widget->update();
++  }
++  if (zones.size() != 4) {
++    const auto fallback = QPalette().color(QPalette::Highlight);
++    zones = {fallback, fallback, fallback, fallback};
++  }
++  if (zones != m_zones) {
++    m_zones = zones;
++    applyColors();
++  }
++
++  for (const auto &tile : std::as_const(m_tiles))
++    refreshTile(tile);
++
++  const bool masterOn = m_master.key.isEmpty() || m_config->isOn(m_master);
++  const auto accent = [this] {
++    const auto &sections = m_config->sections();
++    for (int i = 0; i < sections.size(); ++i)
++      if (sections.at(i).title == m_selected)
++        return sectionColor(i);
++    return columnColor(0);
++  }();
++  if (m_masterToggle) {
++    const QSignalBlocker blocker(m_masterToggle);
++    m_masterToggle->setChecked(m_config->isOn(m_master));
++    bool problem = false;
++    const auto said = m_config->isOn(m_master) ? note(m_master, &problem) : QString();
++    m_drawerNote->setText(said);
++    setColor(m_drawerNote, problem ? rgb(kAmber) : towardText(accent, 0.45));
++  } else {
++    m_drawerNote->clear();
++  }
++  m_drawerNote->setVisible(!m_drawerNote->text().isEmpty());
++
++  for (const auto &control : std::as_const(m_controls)) {
++    const auto &row = control.row;
++    if (control.button) {
++      const QSignalBlocker blocker(control.button);
++      control.button->setChecked(m_config->isOn(row, control.machine));
++    }
++    if (control.combo) {
++      const QSignalBlocker blocker(control.combo);
++      control.combo->setCurrentIndex(control.combo->findData(m_config->choice(row)));
++    }
++    if (control.note) {
++      bool problem = false;
++      const auto said = masterOn ? note(row, &problem) : QString();
++      control.note->setText(said);
++      control.note->setVisible(!said.isEmpty());
++      setColor(control.note, problem ? rgb(kAmber) : towardText(accent, 0.45));
++    }
++  }
++  if (m_chipNotes) {
++    QStringList lines;
++    bool anyProblem = false;
++    for (const auto &row : std::as_const(m_chipRows)) {
++      bool problem = false;
++      const auto said = masterOn ? note(row, &problem) : QString();
++      if (!said.isEmpty())
++        lines << QStringLiteral("%1: %2").arg(row.shortLabel, said);
++      anyProblem = anyProblem || problem;
++    }
++    m_chipNotes->setText(lines.join(QLatin1Char('\n')));
++    m_chipNotes->setVisible(!lines.isEmpty());
++    setColor(m_chipNotes, anyProblem ? rgb(kAmber) : towardText(accent, 0.45));
++  }
++  if (m_parts && m_parts->graphicsEffect())
++    m_parts->graphicsEffect()->setEnabled(!masterOn);
++
++  if (m_fixStatus && !m_lastAction.isEmpty()) {
++    bool problem = false;
++    const auto said = m_config->status(QStringLiteral("action:") + m_lastAction, {}, &problem);
++    if (!said.isEmpty()) {
++      QString label = m_lastAction;
++      for (const auto &action : m_config->actions())
++        if (action.key == m_lastAction)
++          label = action.label;
++      m_fixStatus->setText(QStringLiteral("%1: %2").arg(label, said));
++      setColor(m_fixStatus, rgb(problem ? kAmber : kDim));
++      m_fixStatus->show();
++    }
++  }
++}
+diff --git a/src/lib/gui/dialogs/ExtrasDialog.h b/src/lib/gui/dialogs/ExtrasDialog.h
+new file mode 100644
+index 000000000..4f91e501f
+--- /dev/null
++++ b/src/lib/gui/dialogs/ExtrasDialog.h
+@@ -0,0 +1,94 @@
++/*
++ * Deskflow -- mouse and keyboard sharing utility
++ * Local addition: the Extras window, where the helpers next to Deskflow are switched on and off.
++ * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
++ */
++
++#pragma once
++
++#include "gui/ExtrasConfig.h"
++
++#include <QColor>
++#include <QDialog>
++#include <QList>
++
++class QAbstractButton;
++class QComboBox;
++class QGridLayout;
++class QLabel;
++class QScrollArea;
++class QVBoxLayout;
++class QWidget;
++
++class ExtrasDialog : public QDialog
++{
++  Q_OBJECT
++
++public:
++  explicit ExtrasDialog(ExtrasConfig *config, QWidget *parent = nullptr);
++
++protected:
++  void paintEvent(QPaintEvent *event) override;
++
++private:
++  struct Control // a switch, a chip or a picker in the side panel, and its status line
++  {
++    ExtrasConfig::Row row;
++    QString machine;
++    QAbstractButton *button = nullptr;
++    QComboBox *combo = nullptr;
++    QLabel *note = nullptr;
++  };
++  struct Tile // one feature on the left
++  {
++    int section = 0;
++    QWidget *widget = nullptr;
++    QAbstractButton *toggle = nullptr; // the section's master switch, if it has one
++    QLabel *icon = nullptr;
++    QLabel *counter = nullptr;
++    QLabel *dot = nullptr;
++    QLabel *status = nullptr;
++  };
++
++  void rebuild();
++  void showSection(int index);
++  void refresh();
++  void applyColors();
++  void refreshTile(const Tile &tile);
++  QWidget *makeTile(int index, int column);
++  QWidget *makeRow(const ExtrasConfig::Row &row);
++  QWidget *makeChips(const QList<ExtrasConfig::Row> &rows);
++  QAbstractButton *addToggle(const ExtrasConfig::Row &row, const QString &machine, QWidget *parent);
++  QColor columnColor(int column) const;
++  QColor sectionColor(int index) const;
++  QString summary(const ExtrasConfig::Section &section, QString *dot, int *on, int *total) const;
++  QString note(const ExtrasConfig::Row &row, bool *problem) const;
++
++  ExtrasConfig *m_config;
++  QList<QColor> m_zones; // right, centre, left, WASD (the keyboard's order)
++  QString m_selected;    // the section shown in the side panel, by title
++  QString m_lastAction;
++
++  QWidget *m_logo = nullptr;
++  QWidget *m_strip = nullptr;
++  QLabel *m_state = nullptr;
++  QLabel *m_notice = nullptr;
++  QScrollArea *m_left = nullptr;
++  QWidget *m_drawer = nullptr;
++  QLabel *m_drawerIcon = nullptr;
++  QLabel *m_drawerTitle = nullptr;
++  QWidget *m_drawerMasterBox = nullptr;
++  QLabel *m_drawerHelp = nullptr;
++  QLabel *m_drawerNote = nullptr;
++  QScrollArea *m_drawerScroll = nullptr;
++  QWidget *m_parts = nullptr; // dimmed while the section's master is off
++  QLabel *m_chipNotes = nullptr;
++  QLabel *m_fixStatus = nullptr;
++
++  QList<Tile> m_tiles;
++  QList<Control> m_controls;      // the side panel's
++  QList<QAbstractButton *> m_fixes;
++  ExtrasConfig::Row m_master;     // the side panel section's master (key empty: none)
++  QAbstractButton *m_masterToggle = nullptr;
++  QList<ExtrasConfig::Row> m_chipRows;
++};

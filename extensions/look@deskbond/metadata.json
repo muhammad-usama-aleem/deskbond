@@ -1,0 +1,7 @@
+{
+  "uuid": "look@deskbond",
+  "name": "Desktop colours",
+  "description": "A grey shade, a highlight colour and see-through for the top bar, menus and the Island. Its switches are in Deskflow's Extras window.",
+  "shell-version": ["46"],
+  "version-name": "1.0"
+}

@@ -1,0 +1,45 @@
+diff --git a/src/lib/deskflow/Computer.cpp b/src/lib/deskflow/Computer.cpp
+index 74f1a011..d4ead40b 100644
+--- a/src/lib/deskflow/Computer.cpp
++++ b/src/lib/deskflow/Computer.cpp
+@@ -10,6 +10,8 @@
+ #include "base/Log.h"
+ #include "deskflow/IPlatformComputer.h"
+ 
++#include <QDateTime>
++#include <QFileInfo>
+ #include <QProcess>
+ 
+ #ifdef Q_OS_WIN
+@@ -21,6 +23,20 @@ namespace deskflow {
+ 
+ namespace {
+ 
++// clipsync, a helper running next to Deskflow, keeps this file fresh while it hands a file
++// drag over to the other computer. By then it has already ended the drag here, so the held
++// mouse button must not keep the cursor on this computer. A file more than 10 seconds old
++// is ignored, so a helper that dies cannot leave the cursor free to cross with a button held.
++bool isDragHandoffActive()
++{
++  const auto runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
++  if (runtimeDir.isEmpty()) {
++    return false;
++  }
++  const QFileInfo flag(runtimeDir + QStringLiteral("/app/org.deskflow.deskflow/drag-handoff"));
++  return flag.exists() && flag.lastModified().secsTo(QDateTime::currentDateTime()) <= 10;
++}
++
+ bool runComputerCommand(const QString &commandLine)
+ {
+ #ifdef Q_OS_WIN
+@@ -358,6 +374,10 @@ bool Computer::isOnComputer() const
+ bool Computer::isLockedToComputer() const
+ {
+   if (uint32_t buttonID = 0; m_computer->isAnyMouseButtonDown(buttonID)) {
++    if (isDragHandoffActive()) {
++      LOG_DEBUG("mouse button held, but a file drag is being handed over: not locked");
++      return false;
++    }
+     LOG_DEBUG("locked by mouse buttonID: %d", buttonID);
+     return true;
+   }

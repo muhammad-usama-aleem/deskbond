@@ -1,0 +1,36 @@
+#!/bin/sh
+# PID 1 in the virtual machine: loads omen_lights.ko against the pretend firmware and tries to break it.
+/bin/busybox mkdir -p /proc /sys /dev /tmp; /bin/busybox --install -s /bin 2>/dev/null
+export PATH=/bin; mount -t proc p /proc; mount -t sysfs s /sys; mount -t devtmpfs d /dev 2>/dev/null
+echo 1 > /proc/sys/kernel/printk; D=/sys/devices/platform/omen-lights; CASE=$(sed 's/.*case=\([^ ]*\).*/\1/' /proc/cmdline)
+n=0; f=0; ok() { n=$((n+1)); if [ "$2" = "$3" ]; then echo "pass  vm/$CASE: $1"; else f=$((f+1)); echo "FAIL  vm/$CASE: $1 [got '$2', wanted '$3']"; fi; }
+w() { printf "$1" > $D/${2:-colors} 2>/dev/null && echo yes || echo no; }
+for m in $(cat /mods/order); do insmod /mods/$m 2>/dev/null; done
+case $CASE in
+good|nopad)
+  ok "loads in look-only mode" "$(insmod /omen_lights.ko look_only=1 && echo yes)" yes
+  ok "reads the four colours" "$(cat $D/colors)" "ff0000 00ff00 0000ff 123456"; ok "and that they are on" "$(cat $D/on)" 1
+  ok "look-only refuses colours" "$(w 'ffffff ffffff ffffff ffffff\n')" no; ok "nothing changed" "$(cat $D/colors) $(cat $D/on)" "ff0000 00ff00 0000ff 123456 1"
+  ok "unloads" "$(rmmod omen_lights && echo yes; ls -d $D 2>/dev/null)" yes
+  insmod /omen_lights.ko; ok "writes four colours" "$(w 'a1b2c3 000000 FFFFFF 0a0B0c\n') $(cat $D/colors)" "yes a1b2c3 000000 ffffff 0a0b0c"; ok "also without a newline" "$(w '010203 040506 070809 0a0b0c') $(cat $D/colors)" "yes 010203 040506 070809 0a0b0c"
+  bad=""; for t in ' ' '\n' 'ff0000' 'ff0000 00ff00 0000ff' 'ff0000 00ff00 0000ff 12345' 'ff0000 00ff00 0000ff 1234567' 'ff0000 00ff00 0000ff 123456 ' 'ff0000 00ff00 0000ff 123456\n\n' 'ff0000,00ff00,0000ff,123456' 'gg0000 00ff00 0000ff 123456' '0xff00 00ff00 0000ff 123456' 'ff0000  0ff00 0000ff 123456' '-f0000 00ff00 0000ff 123456' '\000\000\000\000\000\000\000\000'; do [ "$(w "$t")" = no ] || bad="$bad|$t"; done
+  [ "$(head -c 8192 /dev/urandom > $D/colors 2>/dev/null && echo yes || echo no)" = no ] || bad="$bad|random"
+  ok "refuses 15 kinds of nonsense" "$bad" ""; ok "which changed nothing" "$(cat $D/colors)" "010203 040506 070809 0a0b0c"
+  ok "on/off can only be read" "$(w 0 on) $(cat $D/on)" "no 1"
+  ok "files are not writable by everybody" "$(stat -c %a $D/colors) $(stat -c %a $D/on)" "644 444"
+  insmod /mods/extra/hp-wmi.ko 2>/dev/null; ok "works next to hp_wmi" "$(grep -c '^hp_wmi' /proc/modules) $(w '111111 222222 333333 444444') $(cat $D/colors)" "1 yes 111111 222222 333333 444444"
+  s0=$(awk '/^Slab/{print $2}' /proc/meminfo); i=0; while [ $i -lt 6000 ]; do echo "0000$((i%90+10)) 222222 333333 444444" > $D/colors; i=$((i+1)); done; s1=$(awk '/^Slab/{print $2}' /proc/meminfo)
+  ok "6000 changes leave no memory behind" "$([ $((s1-s0)) -lt 2500 ] && echo yes || echo $((s1-s0)) kB)" yes
+  (while :; do echo "aaaaaa bbbbbb cccccc dddddd" > $D/colors; done 2>/dev/null) & A=$!; (while :; do cat $D/colors; done >/dev/null 2>&1) & B=$!; (while :; do cat $D/on; done >/dev/null 2>&1) & C=$!
+  sleep 2; ok "three programs at once" "$(cat $D/colors)" "aaaaaa bbbbbb cccccc dddddd"
+  i=0; bad=0; while [ $i -lt 150 ]; do rmmod omen_lights || bad=$((bad+1)); insmod /omen_lights.ko || bad=$((bad+1)); i=$((i+1)); done; ok "unloaded and loaded 150 times while they keep going" "$bad" 0
+  kill $A $B $C; wait $A $B $C 2>/dev/null; ok "and still works" "$(w '010101 020202 030303 040404') $(cat $D/colors)" "yes 010101 020202 030303 040404"; rmmod omen_lights; ok "leaves nothing behind" "$(ls -d $D /sys/bus/platform/drivers/omen-lights 2>/dev/null)" "";;
+otherlaptop) ok "refuses to load on another model" "$(insmod /omen_lights.ko 2>/dev/null && echo loaded || echo refused) $(ls -d $D 2>/dev/null)" "refused ";;
+perkey|unlit) insmod /omen_lights.ko 2>/dev/null; ok "a keyboard without four zones: no controls" "$(ls $D/colors 2>/dev/null)" ""; rmmod omen_lights;;
+refuses) insmod /omen_lights.ko; ok "firmware refuses changes: an error, colours unchanged" "$(w '111111 222222 333333 444444') $(cat $D/colors)" "no ff0000 00ff00 0000ff 123456"; rmmod omen_lights;;
+short|number|tiny|crash) insmod /omen_lights.ko 2>/dev/null; ok "firmware answers nonsense: no controls, no crash" "$(ls $D/colors 2>/dev/null)" ""; rmmod omen_lights; ok "and unloads" "$(grep -c omen_lights /proc/modules)" 0;;
+steps) sh /diag/steps.sh 2>&1 | sed "s/^/      /"; ok "the trial script unloads the driver" "$(grep -c omen_lights /proc/modules)" 0; insmod /omen_lights.ko look_only=1; ok "and puts the colours and the switch back" "$(cat $D/colors) $(cat $D/on)" "ff0000 00ff00 0000ff 123456 1"; rmmod omen_lights;;
+slow) insmod /omen_lights.ko; (echo "111111 222222 333333 444444" > $D/colors) & cat $D/colors >/dev/null; wait; ok "very slow firmware: calls wait their turn" "$(cat $D/colors)" "111111 222222 333333 444444"; (cat $D/colors >/dev/null 2>&1 &); rmmod omen_lights; ok "unloading waits for a running call" "$(grep -c omen_lights /proc/modules)" 0;;
+esac
+ok "the kernel has no complaint" "$(dmesg | grep -E 'BUG|Oops|WARNING|general protection|Call Trace|refcount|use-after|hung' | head -3)" ""
+dmesg | grep omen | grep -v "refused call" | head -3 | sed "s/^/      /"; echo "vm/$CASE: $((n-f)) of $n passed"; poweroff -f

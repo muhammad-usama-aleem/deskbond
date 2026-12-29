@@ -1,0 +1,28 @@
+#!/bin/sh
+# An ssh ProxyCommand that finds the other laptop when its address keeps changing:
+#   Host laptop
+#       ProxyCommand ~/.local/share/deskbond/bin/find-peer %p laptop.local
+#       HostKeyAlias laptop
+# HostKeyAlias matters: whatever address is picked, ssh still checks the other laptop's own key.
+port=${1:-22}
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/deskbond-peer-addr
+
+try() {
+    for ip in "$@"; do
+        [ -n "$ip" ] || continue
+        if nc -z -w 3 "$ip" "$port" 2>/dev/null; then
+            [ "$ip" = "$(cat "$cache" 2>/dev/null)" ] || echo "$ip" > "$cache"
+            exec nc "$ip" "$port"
+        fi
+    done
+}
+
+# 1. The Deskflow client connected to this laptop's server (port 24800). 2. The last address that worked.
+try $(ss -Htn state established '( sport = :24800 )' 2>/dev/null \
+        | awk '{print $4}' | sed -E 's/^\[(::ffff:)?//; s/\]?:[0-9]+$//') \
+    "$(cat "$cache" 2>/dev/null)"
+# 3. Its name on the network (mDNS), slowest and least reliable, so last.
+[ -z "${2:-}" ] || try "$(timeout 4 getent ahostsv4 "$2" 2>/dev/null | awk 'NR==1{print $1}')"
+
+echo "find-peer: not found (Deskflow not connected; the last address and the name don't answer)" >&2
+exit 1

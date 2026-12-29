@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=@PEER@ Screen
+Comment=See and control the other laptop's screen in a window (Ctrl+Alt+Q closes it)
+Exec=@ROOT@/bin/second-screen view
+Icon=video-display
+Terminal=false
+Categories=Utility;
+Keywords=second screen;remote;

@@ -1,0 +1,69 @@
+/* ---- the Island (its own white-on-dark rules, in the look's colours) ---- */
+/* Each rule starts with #uiGroup: the Island's own rules are just as specific and would win. */
+#uiGroup .island-panel { background-color: @island@; box-shadow: 0 10px 30px @shadow@; }
+#uiGroup #island-panel { color: @text@; }
+#uiGroup .island-tab { color: @dim@; }
+#uiGroup .island-tab:hover { background-color: @hover@; color: @text@; }
+#uiGroup .island-tab:checked { background-color: @pressed@; color: @text@; }
+#uiGroup .island-tab:focus,
+#uiGroup .island-button:focus,
+#uiGroup .island-round:focus,
+#uiGroup .island-mini:focus,
+#uiGroup .island-clip:focus,
+#uiGroup .island-chip:focus { box-shadow: inset 0 0 0 2px @focus@; }
+#uiGroup .island-bell,
+#uiGroup .island-mini,
+#uiGroup .island-dim,
+#uiGroup .island-heading,
+#uiGroup .island-empty,
+#uiGroup .island-artist,
+#uiGroup .island-cover-note,
+#uiGroup .island-zone { color: @dim@; }
+#uiGroup .island-bell:hover,
+#uiGroup .island-mini:hover { background-color: @hover@; color: @text@; }
+#uiGroup .island-card,
+#uiGroup .island-event,
+#uiGroup .island-clip,
+#uiGroup .island-cover-note,
+#uiGroup .island-zone { background-color: rgba(@tint@, 0.06); }
+#uiGroup .island-clip:hover { background-color: rgba(@tint@, 0.13); }
+#uiGroup .island-button,
+#uiGroup .island-chip { background-color: rgba(@tint@, 0.09); color: @text@; }
+#uiGroup .island-button:hover,
+#uiGroup .island-chip:hover { background-color: rgba(@tint@, 0.16); }
+#uiGroup .island-button:active { background-color: rgba(@tint@, 0.24); }
+#uiGroup .island-button:checked,
+#uiGroup .island-chip:checked { background-color: @select@; color: @on_select@; }
+#uiGroup .island-round { color: @text@; }
+#uiGroup .island-round:hover { background-color: rgba(@tint@, 0.12); }
+#uiGroup .island-round-big { background-color: rgba(@tint@, 0.12); }
+#uiGroup .island-round-big:hover { background-color: rgba(@tint@, 0.2); }
+#uiGroup .island-meter { background-color: rgba(@tint@, 0.12); }
+#uiGroup .island-entry { background-color: rgba(@tint@, 0.08); color: @text@; caret-color: @text@;
+    selection-background-color: rgba(@tint@, 0.3); }
+#uiGroup .island-entry:focus { background-color: rgba(@tint@, 0.13); }
+#uiGroup .island-entry StIcon,
+#uiGroup .island-entry StLabel.hint-text,
+#uiGroup .island-notes-text StLabel.hint-text { color: @dim@; }
+#uiGroup .island-notes,
+#uiGroup .island-notes-text,
+#uiGroup .island-notes-text:focus,
+#uiGroup .island-notes-text:hover { color: @text@; caret-color: @text@; }
+#uiGroup .island-notes { background-color: rgba(@tint@, 0.05); }
+#uiGroup .island-zone:hover { box-shadow: inset 0 0 0 2px rgba(@tint@, 0.35); }
+#uiGroup .island-zone:checked { box-shadow: inset 0 0 0 3px @text@; }
+#uiGroup .island-swatch { border-color: rgba(@tint@, 0.14); }
+#uiGroup .island-swatch:hover,
+#uiGroup .island-swatch:focus { border-color: @text@; }
+#uiGroup .island-calendar .calendar-month-label { color: @text@; }
+#uiGroup .island-calendar .calendar-month-header .pager-button { background-color: @hover@; color: @text@; }
+#uiGroup .island-calendar .calendar-month-header .pager-button:hover { background-color: @pressed@; }
+#uiGroup .island-calendar .calendar-day-heading,
+#uiGroup .island-calendar .calendar-week-number { color: @dim@; }
+#uiGroup .island-calendar .calendar-day { background-color: @hover@; color: @text@; }
+#uiGroup .island-calendar .calendar-day:hover { background-color: @pressed@; }
+#uiGroup .island-calendar .calendar-day.calendar-weekend,
+#uiGroup .island-calendar .calendar-day.calendar-other-month { color: @dim@; }
+#uiGroup .island-calendar .calendar-day.calendar-today,
+#uiGroup .island-calendar .calendar-day.calendar-today:hover { background-color: @select@; color: @on_select@ !important; }
+#uiGroup #island-panel .slider { -barlevel-active-background-color: @accent@; -barlevel-background-color: @line@; color: @knob@; }

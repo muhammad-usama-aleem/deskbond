@@ -1,0 +1,60 @@
+--- a/src/lib/net/SecureSocket.cpp
++++ b/src/lib/net/SecureSocket.cpp
+@@ -380,13 +380,16 @@
+ 
+ void SecureSocket::freeSSL()
+ {
+-  std::scoped_lock ssl_lock{ssl_mutex_};
+-
+-  isFatal(true);
+   // take socket from multiplexer ASAP otherwise the race condition
+   // could cause events to get called on a dead object. TCPSocket
+   // will do this, too, but the double-call is harmless
++  // This waits for the multiplexer's running job, which may itself be waiting
++  // for ssl_mutex_ (secureRead/secureWrite), so it must come before the lock.
+   setJob(nullptr);
++
++  std::scoped_lock ssl_lock{ssl_mutex_};
++
++  isFatal(true);
+   if (m_ssl) {
+     if (m_ssl->m_ssl != nullptr) {
+       SSL_set_quiet_shutdown(m_ssl->m_ssl, 1);
+--- a/src/lib/net/SecureListenSocket.cpp
++++ b/src/lib/net/SecureListenSocket.cpp
+@@ -48,14 +48,10 @@
+ 
+     return secureSocket;
+   } catch (ArchNetworkException &) {
+-    if (secureSocket) {
+-      setListeningJob();
+-    }
++    setListeningJob();
+     return nullptr;
+   } catch (std::exception &ex) {
+-    if (secureSocket) {
+-      setListeningJob();
+-    }
++    setListeningJob();
+     throw ex;
+   }
+ }
+--- a/src/lib/net/TCPListenSocket.cpp
++++ b/src/lib/net/TCPListenSocket.cpp
+@@ -103,14 +103,10 @@
+     setListeningJob();
+     return socket;
+   } catch (ArchNetworkException &) {
+-    if (socket) {
+-      setListeningJob();
+-    }
++    setListeningJob();
+     return nullptr;
+   } catch (std::exception &ex) {
+-    if (socket) {
+-      setListeningJob();
+-    }
++    setListeningJob();
+     throw ex;
+   }
+ }

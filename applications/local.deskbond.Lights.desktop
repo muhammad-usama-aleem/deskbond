@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Keyboard Lights
+Comment=Colours, effects and saved looks for the keyboard lights
+Exec=/usr/bin/python3 -I @ROOT@/hub/lights_window.py
+Icon=keyboard-brightness
+Terminal=false
+Categories=Utility;Settings;HardwareSettings;
+StartupWMClass=local.deskbond.Lights
+Keywords=keyboard;lights;rgb;backlight;

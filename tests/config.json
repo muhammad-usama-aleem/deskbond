@@ -1,0 +1,9 @@
+{
+  "here": "Studio",
+  "peer": "Travel",
+  "ssh_host": "nowhere.invalid",
+  "peer_side": "left",
+  "city": "Testville",
+  "latitude": 30.0,
+  "longitude": 70.0
+}

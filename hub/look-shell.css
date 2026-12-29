@@ -1,0 +1,111 @@
+/* ---- top bar and menus: colours only (sizes, corners, shadows and the dock are left alone) ---- */
+#panel { background-color: @panel@; }
+#panel .panel-button, #panel .panel-button.clock-display { color: @panel_text@; }
+#panel .panel-button:hover, #panel .panel-button:focus,
+#panel .panel-button.clock-display:hover .clock, #panel .panel-button.clock-display:focus .clock {
+    box-shadow: inset 0 0 0 100px @bar_hover@; }
+#panel .panel-button:active, #panel .panel-button:checked,
+#panel .panel-button.clock-display:active .clock, #panel .panel-button.clock-display:checked .clock {
+    box-shadow: inset 0 0 0 100px @bar_pressed@; }
+#panel .panel-button#panelActivities .workspace-dot { background-color: @panel_text@; }
+#uiGroup .island-pill { background-color: @pill@; color: @panel_text@; }
+#uiGroup .island-host:hover .island-pill { background-color: @bar_pressed@; }
+#uiGroup .island-pill:checked { background-color: @bar_pressed@; }
+
+.popup-menu-content, .candidate-popup-content {
+    background-color: @menu@; color: @text@; border-color: @line@; }
+.popup-menu-item { color: @text@; }
+/* as on a Mac: the item under the pointer in the accent, with white text */
+.popup-menu-item:hover, .popup-menu-item:focus { background-color: @select@; color: @on_select@; }
+.popup-menu-item:hover .popup-menu-ornament, .popup-menu-item:focus .popup-menu-ornament { color: @on_select@; }
+.popup-menu-item:active { background-color: @pressed@; color: @text@; }
+.popup-menu-item:checked { background-color: @card@; color: @text@; }
+.popup-menu-item:insensitive { color: @dim@; }
+.popup-sub-menu { background-color: @card@; }
+.popup-sub-menu .popup-menu-item:hover, .popup-sub-menu .popup-menu-item:focus { background-color: @select@; color: @on_select@; }
+.popup-sub-menu .popup-menu-item:active { background-color: @pressed@; }
+.popup-separator-menu-item .popup-separator-menu-item-separator,
+.popup-sub-menu .popup-separator-menu-item .popup-separator-menu-item-separator { background-color: @line@; }
+.popup-menu-ornament { color: @text@; }
+
+.toggle-switch { color: @text@; background-image: url("@toggle_off@"); }
+.toggle-switch:checked { background-image: url("@toggle_on@"); }
+.popup-menu-content .slider { -barlevel-active-background-color: @accent@; -barlevel-background-color: @line@; color: @knob@; }
+.osd-window { background-color: @menu@; color: @text@; }
+.osd-window .level { -barlevel-active-background-color: @text@; -barlevel-background-color: @line@; }
+
+/* quick settings */
+.quick-settings { background-color: @menu@; color: @text@; }
+.quick-toggle, .quick-menu-toggle .quick-toggle-arrow, .keyboard-brightness-level .button,
+.quick-settings .icon-button, .quick-settings-system-item .icon-button {
+    background-color: @card@; color: @text@; }
+.quick-toggle:hover, .quick-menu-toggle .quick-toggle-arrow:hover, .keyboard-brightness-level .button:hover,
+.quick-settings .icon-button:hover, .quick-settings-system-item .icon-button:hover { background-color: @raised@; }
+.quick-toggle:checked, .quick-menu-toggle .quick-toggle-arrow:checked, .keyboard-brightness-level .button:checked {
+    background-color: @select@; color: @on_select@; }
+.quick-toggle:checked:hover, .quick-menu-toggle .quick-toggle-arrow:checked:hover,
+.keyboard-brightness-level .button:checked:hover { background-color: @select_hover@; }
+.quick-menu-toggle .quick-toggle-arrow { border-color: @line@; }
+.quick-menu-toggle .quick-toggle-arrow:checked { border-color: @accent_line@; }
+.quick-toggle-menu { background-color: @card@; color: @text@; }
+.quick-toggle-menu .header .icon { background-color: @raised@; color: @text@; }
+.quick-toggle-menu .header .icon.active { background-color: @select@; color: @on_select@; }
+
+/* calendar and notifications */
+/* the clock's calendar only: the Island has its own (look-island.css) */
+.datemenu-popover .calendar .calendar-day, .datemenu-popover .calendar .calendar-day-heading,
+.datemenu-popover .calendar .calendar-month-header .pager-button,
+.datemenu-popover .calendar .calendar-month-label { background-color: transparent; color: @text@; }
+.datemenu-popover .calendar .calendar-day:hover,
+.datemenu-popover .calendar .calendar-month-header .pager-button:hover { background-color: @hover@; }
+.datemenu-popover .calendar .calendar-day.calendar-weekend, .datemenu-popover .calendar .calendar-day.calendar-other-month,
+.datemenu-popover .calendar .calendar-day.calendar-other-month.calendar-weekend,
+.datemenu-popover .calendar .calendar-day-heading, .datemenu-popover .calendar .calendar-week-number { color: @dim@; }
+.datemenu-popover .calendar .calendar-day.calendar-today, .datemenu-popover .calendar .calendar-day.calendar-today:hover {
+    background-color: @select@; color: @on_select@ !important; }
+.datemenu-today-button:hover, .datemenu-today-button:focus { background-color: @hover@; }
+.datemenu-today-button .day-label, .datemenu-today-button .date-label { color: @text@; }
+.message, .events-button, .world-clocks-button, .weather-button { background-color: @card@; color: @text@; }
+.message:hover, .events-button:hover, .world-clocks-button:hover, .weather-button:hover { background-color: @raised@; }
+.message .message-header, .message .message-header .message-header-content .event-time, .message-list .message-list-placeholder,
+.events-button .events-box .events-title, .events-button .events-box .events-list .event-box .event-time,
+.events-button .events-box .events-list .event-placeholder, .world-clocks-button .world-clocks-header,
+.world-clocks-button .world-clocks-grid .world-clocks-timezone, .weather-button .weather-box .weather-header-box .weather-header {
+    color: @dim@; }
+.message-list-controls .dnd-button:focus { border-color: @accent@; }
+.message .message-header .message-expand-button, .message .message-header .message-close-button { background-color: @hover@; color: @text@; }
+.message .message-header .message-expand-button:hover, .message .message-header .message-close-button:hover { background-color: @pressed@; }
+.message-list-controls .button { background-color: @card@; color: @text@; }
+.message-list-controls .button:hover, .message-list-controls .button:focus { background-color: @raised@; }
+.message-list-controls .button:active { background-color: @pressed@; }
+.notification-banner { background-color: @menu@; color: @text@; }
+.notification-banner:hover { background-color: @card@; }
+.notification-button { background-color: @hover@; color: @text@; }
+.notification-button:hover { background-color: @pressed@; }
+
+/* focus and text selection (dialogs and the window switcher keep GNOME's colours: they aren't menus) */
+.popup-menu-content StEntry StLabel.hint-text { color: @dim@; }
+StEntry { selection-background-color: @select@; selected-color: @on_select@; }
+.icon-button:focus, .quick-toggle:focus, .quick-slider .slider-bin:focus, .datemenu-popover .calendar .calendar-day:focus,
+.message:focus, .events-button:focus, .world-clocks-button:focus, .weather-button:focus,
+.notification-button:focus, .datemenu-today-button:focus {
+    box-shadow: inset 0 0 0 2px @focus@ !important; }
+
+/* ---- Spotlight (Super+Space) ---- */
+#uiGroup .spotlight { background-color: @menu@; color: @text@; border-color: @line@; }
+#uiGroup .spotlight-entry, #uiGroup .spotlight-entry:focus, #uiGroup .spotlight-entry:hover {
+    color: @text@; caret-color: @text@; selection-background-color: @select@; }
+#uiGroup .spotlight-entry StLabel.hint-text, #uiGroup .spotlight-search-icon, #uiGroup .spotlight-group,
+#uiGroup .spotlight-desc { color: @dim@; }
+#uiGroup .spotlight-results { border-color: @line@; }
+#uiGroup .spotlight-row { color: @text@; }
+#uiGroup .spotlight-row:checked { background-color: @select@; color: @on_select@; }
+#uiGroup .spotlight-row:checked .spotlight-desc { color: @on_select@; }
+
+/* ---- desktop widgets (plain see-through, no blur) ---- */
+#uiGroup .dfw-card { background-color: @widget@; color: @text@; }
+#uiGroup .dfw-dim, #uiGroup .dfw-weekday { color: @dim@; }
+#uiGroup .dfw-today { background-color: @select@; color: @on_select@; }
+#uiGroup .dfw-month-name { color: @accent@; }
+#uiGroup .dfw-fill { background-color: @accent@; }
+#uiGroup .dfw-bar { background-color: @line@; }

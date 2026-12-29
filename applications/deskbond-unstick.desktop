@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Unstick @PEER@ Keys
+Comment=Release keys stuck down on the other laptop (e.g. Alt making typing switch tabs)
+Exec=@ROOT@/bin/unstick-peer-keys
+Icon=input-keyboard
+Terminal=false
+Categories=Utility;
+Keywords=keyboard;stuck;alt;keys;deskflow;unstick;
