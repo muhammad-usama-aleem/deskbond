@@ -86,3 +86,5 @@ modules:
         path: extras-ui.patch
       - type: patch
         path: reconnect-deadlock.patch
+      - type: patch
+        path: display-name.patch

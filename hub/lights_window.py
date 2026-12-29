@@ -4,7 +4,7 @@ colours, effects, speed and brightness; saved looks; a look per app; and what th
 
 The deskbond service owns the keyboard (lights.py): this window only asks it, over
 $XDG_RUNTIME_DIR/deskbond-lights.sock (one JSON object per line), and shows what it reports about 8
-times a second. Started from the app grid, from Deskflow's Extras window or from the Island's Lights tab;
+times a second. Started from the app grid, from Deskbond's Extras window or from the Island's Lights tab;
 a second start brings the open window forward."""
 import json
 import os
@@ -301,7 +301,7 @@ class Window(Adw.ApplicationWindow):
         self.stack.add_titled_with_icon(self.apps_page(), "apps", "Per-app", "view-app-grid-symbolic")
         self.stack.add_titled_with_icon(self.reacts_page(), "reacts", "Reactions", "media-playlist-shuffle-symbolic")
 
-        self.banner = Adw.Banner(title="Connecting to the Deskflow extras service…")
+        self.banner = Adw.Banner(title="Connecting to the Deskbond service…")
         self.banner.set_revealed(True)
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_start=18, margin_end=18,
                        margin_top=12, margin_bottom=18)
@@ -515,7 +515,7 @@ class Window(Adw.ApplicationWindow):
 
     # ---- what the service says ----
     def on_link(self, connected):
-        self.banner.set_title("Connecting to the Deskflow extras service…" if not connected else "")
+        self.banner.set_title("Connecting to the Deskbond service…" if not connected else "")
         self.banner.set_revealed(not connected)
         for w in self.sensitive_parts:
             w.set_sensitive(connected)

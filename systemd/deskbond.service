@@ -1,5 +1,5 @@
 [Unit]
-Description=Deskbond: the switches in Deskflow's Extras window, the desktop add-ons and live captions
+Description=Deskbond: the switches in Deskbond's Extras window, the desktop add-ons and live captions
 After=graphical-session.target
 PartOf=graphical-session.target
 

@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Mac touches (main laptop only), imported by extras.py; the switches are in Deskflow's Extras window.
+"""Mac touches (main laptop only), imported by extras.py; the switches are in Deskbond's Extras window.
 
 Quick Look: in Files, Space previews the selected file, with GNOME's previewer (gnome-sushi), which Files starts
 over D-Bus. Off: a service file of ours in the user's own D-Bus folder (which comes before the system's) points
@@ -31,7 +31,7 @@ PREVIEWER_PATH = "/org/gnome/NautilusPreviewer"
 PREVIEWER_IFACE = "org.gnome.NautilusPreviewer2"
 OVERRIDE = os.path.join(DATA_HOME, "dbus-1", "services", f"{PREVIEWER}.service")
 HERE = os.path.dirname(os.path.abspath(__file__))
-BLOCKED = (f"{OURS}: Quick Look is off in Deskflow's Extras window.\n[D-BUS Service]\nName={PREVIEWER}\n"
+BLOCKED = (f"{OURS}: Quick Look is off in Deskbond's Extras window.\n[D-BUS Service]\nName={PREVIEWER}\n"
            f"Exec=/usr/bin/python3 -I {os.path.join(HERE, 'quicklook_off.py')}\n")
 DBUS = ("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus")
 

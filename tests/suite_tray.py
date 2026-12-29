@@ -98,7 +98,7 @@ GNOME = """(() => { const k = Object.keys(Main.panel.statusArea).find(k => k.sta
   const ex = top.find(i => i.label && i.label.text == 'Extras');
   const subs = {}; for (const s of ex.menu._getMenuItems()) if (s.menu) subs[s.label.text] = s.menu._getMenuItems().map(row);
   return JSON.stringify({top: top.map(row), extras: ex.menu._getMenuItems().map(row), subs}); })()"""
-TOP = ["Start", "Restart", "Stop", "Connect", "Disconnect", "Minimize to tray", "Open Deskflow", "Quit", "Extras", ""]
+TOP = ["Start", "Restart", "Stop", "Connect", "Disconnect", "Minimize to tray", "Open Deskbond", "Quit", "Extras", ""]
 OPEN = """(() => { const k = Object.keys(Main.panel.statusArea).find(k => k.startsWith('appindicator'));
   const m = Main.panel.statusArea[k].menu; m.%s(false); return JSON.stringify(m.isOpen); })()"""
 def gnome_ok():

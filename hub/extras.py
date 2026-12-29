@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""deskbond - the service behind Deskflow's Extras window, plus live captions.
+"""deskbond - the service behind Deskbond's Extras window, plus live captions.
 
   extras.py                   the hub, on the main laptop (deskbond.service)
   extras.py --agent           the other laptop's side, started over SSH by the hub (run-agent.sh)
@@ -120,8 +120,8 @@ CATALOG = {
             {"key": "auto_unstick", "label": "Unstick {peer} keys by itself", "default": True,
              "help": "Each time the cursor comes back to {here}, release any keys left held down on "
                      "{peer}. A stuck Alt or Shift there turns clicks into moving windows."},
-            {"key": "deskflow_watchdog", "label": "Restart Deskflow if it gets stuck", "default": True,
-             "help": "If {peer} knocks for 30 seconds and Deskflow doesn't let it in, restart Deskflow."},
+            {"key": "deskflow_watchdog", "label": "Restart mouse sharing if it gets stuck", "default": True,
+             "help": "If {peer} knocks for 30 seconds and isn't let in, restart mouse sharing."},
         ]},
         {"title": "Screens", "icon": "video-display", "rows": [
             {"key": "peer_screen", "label": "{peer} Screen", "default": True,
@@ -131,7 +131,7 @@ CATALOG = {
              "locked": "Off for safety: the virtual display it uses froze the screen in testing."},
             {"key": "show", "label": "{here} Screen on {peer}",
              "help": "Show {here}'s screen on {peer} and use it from there.",
-             "locked": "Off: {peer}'s mouse and keyboard could loop back through Deskflow."},
+             "locked": "Off: {peer}'s mouse and keyboard could loop back through mouse sharing."},
         ]},
         {"title": "Live captions", "icon": "media-view-subtitles", "rows": [
             {"key": "captions", "label": "Live captions", "machines": ["here", "peer"],
@@ -1088,7 +1088,7 @@ class DeskflowWatchdog:
         except OSError as e:
             log(f"watchdog: could not restart Deskflow: {e.strerror or e}")
             return False
-        self.notify("Deskflow was stuck", f"It wasn't letting {CFG['peer']} connect, so it was restarted.")
+        self.notify("Mouse sharing was stuck", f"It wasn't letting {CFG['peer']} connect, so it was restarted.")
         return True
 
 
@@ -1199,7 +1199,7 @@ class Hub:
         if self.desktop is not None and self.desktop.session is not None:
             self.desktop.session.call(
                 "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications",
-                "Notify", GLib.Variant("(susssasa{sv}i)", ("Deskflow", 0, "input-mouse", summary, body, [], {}, -1)),
+                "Notify", GLib.Variant("(susssasa{sv}i)", ("Deskbond", 0, "input-mouse", summary, body, [], {}, -1)),
                 None, Gio.DBusCallFlags.NONE, 5000, None, None)
 
     def stop(self):
@@ -1409,7 +1409,7 @@ class Hub:
         elif self.set_switches(dict.fromkeys(("island",) + self.island_parts, True)):
             done(True, "")
         else:
-            done(False, "Deskflow's switches file is damaged or can't be saved")
+            done(False, "Deskbond's switches file is damaged or can't be saved")
 
     def set_switches(self, changes):
         """Flip switches in extras.json, as the Extras window would (which then shows them)."""
@@ -1475,7 +1475,7 @@ class Hub:
         the Extras window would (which then shows the change)."""
         self.read_settings()
         if not self.settings_ok:
-            self.notice(machine, "Can't switch captions: Deskflow's switches file is damaged")
+            self.notice(machine, "Can't switch captions: Deskbond's switches file is damaged")
             return None
         on = not self.is_on("captions", machine)
         settings = dict(self.settings)
@@ -1562,7 +1562,7 @@ class Hub:
         elif state == "failed":
             for machine in ("here", "peer"):
                 if self.applied[machine]:
-                    self.notice(machine, "Live captions couldn't start: see Deskflow → Extras", 6)
+                    self.notice(machine, "Live captions couldn't start: see Deskbond → Extras", 6)
         self.write_status()
 
     def on_capture_problem(self, text):

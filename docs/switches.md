@@ -13,7 +13,7 @@ Made by `docs/make_switches.py`. The first column has the names used in `extras.
 | `drag` | Drag files across | on | Drag files over the edge of the screen and drop them on the other laptop. |
 | `progress_panel` | Copy progress panel | on | Shows how a copy is going, in the bottom-right corner of both screens. |
 | `auto_unstick` | Unstick Laptop keys by itself | on | Each time the cursor comes back to Desktop, release any keys left held down on Laptop. A stuck Alt or Shift there turns clicks into moving windows. |
-| `deskflow_watchdog` | Restart Deskflow if it gets stuck | on | If Laptop knocks for 30 seconds and Deskflow doesn't let it in, restart Deskflow. |
+| `deskflow_watchdog` | Restart mouse sharing if it gets stuck | on | If Laptop knocks for 30 seconds and isn't let in, restart mouse sharing. |
 
 ## Screens
 
@@ -21,7 +21,7 @@ Made by `docs/make_switches.py`. The first column has the names used in `extras.
 |---|---|---|---|
 | `peer_screen` | Laptop Screen | on | Show Laptop's screen in a window on Desktop (app menu: Laptop Screen). |
 | `extend` | Extend to Laptop | locked | Use Laptop as a second monitor for Desktop. Off for safety: the virtual display it uses froze the screen in testing. |
-| `show` | Desktop Screen on Laptop | locked | Show Desktop's screen on Laptop and use it from there. Off: Laptop's mouse and keyboard could loop back through Deskflow. |
+| `show` | Desktop Screen on Laptop | locked | Show Desktop's screen on Laptop and use it from there. Off: Laptop's mouse and keyboard could loop back through mouse sharing. |
 
 ## Live captions
 

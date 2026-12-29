@@ -1,4 +1,4 @@
-"""desktop.py - the main laptop's screen and look switches in Deskflow's Extras window.
+"""desktop.py - the main laptop's screen and look switches in Deskbond's Extras window.
 
 Loaded by the hub in extras.py (never by the other laptop's agent):
 

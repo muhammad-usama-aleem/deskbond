@@ -183,7 +183,7 @@ class LightsHub:
                 key, on = message.get("key"), message.get("on")
                 if key not in SWITCHES or not isinstance(on, bool):
                     raise ValueError(key)
-                error = "" if self.hub.set_switches({key: on}) else "Deskflow's switches file is damaged or can't be saved"
+                error = "" if self.hub.set_switches({key: on}) else "Deskbond's switches file is damaged or can't be saved"
             elif do == "save":
                 error = lights.save_look(message.get("name"))
             elif do == "use":

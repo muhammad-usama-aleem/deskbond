@@ -1,7 +1,7 @@
 {
   "uuid": "widgets@deskbond",
   "name": "Desktop widgets",
-  "description": "A clock, the calendar, the weather and the batteries on the desktop, over the wallpaper and under your windows, as on a Mac. Its switches are in Deskflow's Extras window.",
+  "description": "A clock, the calendar, the weather and the batteries on the desktop, over the wallpaper and under your windows, as on a Mac. Its switches are in Deskbond's Extras window.",
   "shell-version": ["46"],
   "version-name": "1.0"
 }

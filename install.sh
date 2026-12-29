@@ -108,5 +108,5 @@ if [ -n "$host" ]; then systemctl --user enable -q deskbond-clipsync.service; sy
 else systemctl --user disable -q deskbond-clipsync.service 2>/dev/null || true; fi
 say "" "Deskbond is installed. Everything that changes how your desktop looks starts switched off." \
   "1. Press Alt+F2, type r and press Enter, so GNOME finds the new add-ons (or log out and in)." \
-  "2. The switches are in Deskflow's Extras window, which comes with our Deskflow build: deskflow/build.sh --install" \
+  "2. The switches are in Deskbond's Extras window, which comes with our Deskflow build: deskflow/build.sh --install" \
   "   Without it, edit ~/.var/app/$SERVER/config/Deskflow/extras.json (names of the switches: docs/switches.md)."
