@@ -46,7 +46,7 @@ export class HealthTab {
     }
 
     lost() {
-        this._fill(this._memory, 0, '', 'The Extras service isn’t running');
+        this._fill(this._memory, 0, '', 'The Deskbond service isn’t running');
         [this._processor, this._graphics, this._battery].forEach(c => this._fill(c, 0, '–', ''));
         this._rows.forEach(r => r.actor.hide());
     }

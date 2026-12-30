@@ -965,7 +965,7 @@ class Island:
         else:
             self.hub.lights.set(message)
             self.hub.apply_look()  # desktop colours may follow the keyboard's
-            self.hub.status_soon()  # the Extras window takes the new colours
+            self.hub.status_soon()  # Deskbond's window takes the new colours
         self.send_lights()
 
     # ---- the phone (phone.py) ----

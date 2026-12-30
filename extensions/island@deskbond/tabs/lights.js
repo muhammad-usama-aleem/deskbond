@@ -139,7 +139,7 @@ export class LightsTab {
     }
 
     lost() {
-        this._stop('The Extras service isn’t running', false);
+        this._stop('The Deskbond service isn’t running', false);
     }
 
     onMessage(m) {

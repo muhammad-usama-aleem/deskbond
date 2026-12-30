@@ -7,7 +7,7 @@ export class ShelfTab {
     constructor(panel) {
         this._panel = panel;
         this._missing = column('island-empty', [icon('folder-download-symbolic', 48, {x_align: Clutter.ActorAlign.CENTER}),
-            label('', 'The Extras service isn’t running, so the shelf can’t open', {x_align: Clutter.ActorAlign.CENTER})],
+            label('', 'The Deskbond service isn’t running, so the shelf can’t open', {x_align: Clutter.ActorAlign.CENTER})],
         {x_expand: true, y_expand: true, x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
         this.actor = column('island-tab-body', [this._missing]);
     }

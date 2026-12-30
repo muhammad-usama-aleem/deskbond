@@ -50,7 +50,7 @@ export class LaptopsTab {
     lost() {
         this._lights.forEach((_l, i) => this._light(i, null, 'Unknown'));
         this._copy.hide();
-        this._note.text = 'The Extras service isn’t running';
+        this._note.text = 'The Deskbond service isn’t running';
     }
 
     _light(i, good, text) {

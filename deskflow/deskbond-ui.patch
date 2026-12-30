@@ -1,0 +1,4162 @@
+diff --git a/deploy/linux/org.deskflow.deskflow.desktop b/deploy/linux/org.deskflow.deskflow.desktop
+index 4b69c95750..566af7caa5 100644
+--- a/deploy/linux/org.deskflow.deskflow.desktop
++++ b/deploy/linux/org.deskflow.deskflow.desktop
+@@ -4,19 +4,19 @@
+ [Desktop Entry]
+ Type=Application
+ Version=1.0
+-Name=Deskflow
++Name=Deskbond
+ Comment=Mouse and keyboard sharing utility
+ Exec=deskflow
+ Icon=org.deskflow.deskflow
+ Terminal=false
+ Categories=Utility;
+ Keywords=keyboard;mouse;sharing;network;share;
+-Name[zh_CN]=Deskflow
++Name[zh_CN]=Deskbond
+ Comment[zh_CN]=键鼠共享工具
+ Keywords[zh_CN]=键盘;鼠标;网络;共享;
+-Name[ru]=Deskflow
++Name[ru]=Deskbond
+ Comment[ru]=Приложения чтобы использовать одну мышку и клавиатуру с разными устройствами
+ Keywords[ru]=Передача;Трансляция;barrier;input-leap;
+-Name[ko]=Deskflow
++Name[ko]=Deskbond
+ Comment[ko]=마우스 및 키보드 공유 유틸리티
+ Keywords[ko]=키보드;마우스;공유;네트워크;
+diff --git a/deploy/linux/org.deskflow.deskflow.metainfo.xml b/deploy/linux/org.deskflow.deskflow.metainfo.xml
+index 19c318d538..e7048ba984 100644
+--- a/deploy/linux/org.deskflow.deskflow.metainfo.xml
++++ b/deploy/linux/org.deskflow.deskflow.metainfo.xml
+@@ -3,7 +3,7 @@
+ 	<id>org.deskflow.deskflow</id>
+ 	<metadata_license>CC0-1.0</metadata_license>
+ 	<project_license>GPL-2.0-only</project_license>
+-	<name>Deskflow</name>
++	<name>Deskbond</name>
+ 	<developer id="org.deskflow">
+ 		<name>Deskflow Developers</name>
+ 	</developer>
+diff --git a/src/apps/deskflow-gui/deskflow-gui.cpp b/src/apps/deskflow-gui/deskflow-gui.cpp
+index 79af05e38a..40c57d12cf 100644
+--- a/src/apps/deskflow-gui/deskflow-gui.cpp
++++ b/src/apps/deskflow-gui/deskflow-gui.cpp
+@@ -113,7 +113,7 @@ int main(int argc, char *argv[])
+     if (!socket.waitForConnected()) {
+       // If we can't connect to the other instance tell the user its running.
+       // This should never happen but just incase we should show something
+-      QMessageBox::information(nullptr, kAppName, QObject::tr("%1 is already running").arg(kAppName));
++      QMessageBox::information(nullptr, kDisplayName, QObject::tr("%1 is already running").arg(kDisplayName));
+     }
+     socket.disconnectFromServer();
+     return s_exitDuplicate;
+@@ -136,7 +136,7 @@ int main(int argc, char *argv[])
+         "Please drag %1 to the Applications folder, "
+         "and open it from there."
+     );
+-    QMessageBox::information(nullptr, kAppName, msgBody.arg(kAppName));
++    QMessageBox::information(nullptr, kDisplayName, msgBody.arg(kDisplayName));
+     return 1;
+   }
+ 
+diff --git a/src/lib/common/Constants.h.in b/src/lib/common/Constants.h.in
+index 823a00c2e6..259da2a082 100644
+--- a/src/lib/common/Constants.h.in
++++ b/src/lib/common/Constants.h.in
+@@ -8,6 +8,8 @@
+ #pragma once
+ 
+ const auto kAppName = "@CMAKE_PROJECT_PROPER_NAME@";
++// The name people see. kAppName also names the settings folder, so it stays as it is.
++const auto kDisplayName = "Deskbond";
+ const auto kAppId = "@CMAKE_PROJECT_NAME@";
+ const auto kAppDescription = "@CMAKE_PROJECT_DESCRIPTION@";
+ const auto kDaemonBinName = "@CMAKE_PROJECT_NAME@-daemon";
+diff --git a/src/lib/gui/CMakeLists.txt b/src/lib/gui/CMakeLists.txt
+index c3b657496a..f8faffba29 100644
+--- a/src/lib/gui/CMakeLists.txt
++++ b/src/lib/gui/CMakeLists.txt
+@@ -19,6 +19,8 @@ add_library(${target} STATIC
+   ComputerSetupModel.h
+   Diagnostic.cpp
+   Diagnostic.h
++  ExtrasConfig.cpp
++  ExtrasConfig.h
+   FileTail.cpp
+   FileTail.h
+   Logger.cpp
+@@ -99,6 +101,8 @@ add_library(${target} STATIC
+   widgets/ComputerSetupView.h
+   widgets/FingerprintPreview.cpp
+   widgets/FingerprintPreview.h
++  widgets/HomePage.cpp
++  widgets/HomePage.h
+   widgets/KeySequenceWidget.cpp
+   widgets/KeySequenceWidget.h
+   widgets/LogDock.cpp
+diff --git a/src/lib/gui/ExtrasConfig.cpp b/src/lib/gui/ExtrasConfig.cpp
+new file mode 100644
+index 0000000000..601aacf3b2
+--- /dev/null
++++ b/src/lib/gui/ExtrasConfig.cpp
+@@ -0,0 +1,381 @@
++/*
++ * Deskflow -- mouse and keyboard sharing utility
++ * Local addition: switches for the helpers that run next to Deskflow.
++ * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
++ */
++
++#include "ExtrasConfig.h"
++
++#include "common/Settings.h"
++
++#include <QDateTime>
++#include <QDebug>
++#include <QDir>
++#include <QFile>
++#include <QFileInfo>
++#include <QFileSystemWatcher>
++#include <QHash>
++#include <QJsonArray>
++#include <QJsonDocument>
++#include <QRegularExpression>
++#include <QSaveFile>
++#include <QTimer>
++
++namespace {
++
++constexpr auto kStatusMaxAgeSecs = 30;
++constexpr auto kMaxFileBytes = 256 * 1024;
++
++QByteArray readSmallFile(const QString &path)
++{
++  QFile file(path);
++  if (file.size() > kMaxFileBytes || !file.open(QIODevice::ReadOnly))
++    return {};
++  return file.readAll();
++}
++
++QString statusKey(const QString &key, const QString &machine)
++{
++  return machine.isEmpty() ? key : QStringLiteral("%1@%2").arg(key, machine);
++}
++
++} // namespace
++
++ExtrasConfig::ExtrasConfig(QObject *parent)
++    : QObject(parent),
++      m_watcher{new QFileSystemWatcher(this)},
++      m_reloadTimer{new QTimer(this)},
++      m_statusTimer{new QTimer(this)}
++{
++  m_reloadTimer->setSingleShot(true);
++  m_reloadTimer->setInterval(150);
++  connect(m_reloadTimer, &QTimer::timeout, this, &ExtrasConfig::reload);
++  connect(m_watcher, &QFileSystemWatcher::directoryChanged, this, &ExtrasConfig::scheduleReload);
++  connect(m_watcher, &QFileSystemWatcher::fileChanged, this, &ExtrasConfig::scheduleReload);
++
++  // Status files are rewritten every few seconds by the helpers; a helper that stops leaves a
++  // file that goes stale, which only a timer notices.
++  m_statusTimer->setInterval(5000);
++  connect(m_statusTimer, &QTimer::timeout, this, [this] {
++    watchPaths();
++    if (loadStatus())
++      Q_EMIT changed();
++  });
++  m_statusTimer->start();
++
++  watchPaths();
++  loadCatalog();
++  loadSettings();
++  loadStatus();
++}
++
++QString ExtrasConfig::settingsFile() const
++{
++  return QStringLiteral("%1/extras.json").arg(Settings::settingsPath());
++}
++
++QString ExtrasConfig::catalogFile() const
++{
++  return QStringLiteral("%1/extras-catalog.json").arg(Settings::settingsPath());
++}
++
++QString ExtrasConfig::runtimeDir() const
++{
++  const auto dir = qEnvironmentVariable("XDG_RUNTIME_DIR");
++  if (dir.isEmpty())
++    return {};
++  return dir + QStringLiteral("/app/org.deskflow.deskflow");
++}
++
++void ExtrasConfig::watchPaths()
++{
++  QStringList wanted{Settings::settingsPath()};
++  if (const auto runtime = runtimeDir(); !runtime.isEmpty()) {
++    const auto statusDir = runtime + QStringLiteral("/extras-status");
++    QDir().mkpath(statusDir);
++    wanted << statusDir;
++  }
++  for (const auto &path : wanted) {
++    if (QFileInfo(path).isDir() && !m_watcher->directories().contains(path))
++      m_watcher->addPath(path);
++  }
++}
++
++void ExtrasConfig::scheduleReload()
++{
++  m_reloadTimer->start();
++}
++
++void ExtrasConfig::reload()
++{
++  const bool catalog = loadCatalog();
++  const auto oldSettings = m_settingsData;
++  loadSettings();
++  const bool status = loadStatus();
++  if (catalog)
++    Q_EMIT catalogChanged();
++  if (catalog || status || oldSettings != m_settingsData)
++    Q_EMIT changed();
++}
++
++bool ExtrasConfig::loadCatalog()
++{
++  const auto data = readSmallFile(catalogFile());
++  if (data == m_catalogData)
++    return false;
++  m_catalogData = data;
++  m_sections.clear();
++  m_actions.clear();
++  m_machineNames = {};
++
++  if (data.isEmpty())
++    return true;
++  QJsonParseError error;
++  const auto doc = QJsonDocument::fromJson(data, &error);
++  if (!doc.isObject()) {
++    qWarning().noquote() << "extras: catalog unreadable:" << error.errorString();
++    return true;
++  }
++  const auto root = doc.object();
++  m_machineNames = root.value(QStringLiteral("machines")).toObject();
++
++  for (const auto &sectionValue : root.value(QStringLiteral("sections")).toArray()) {
++    const auto sectionObject = sectionValue.toObject();
++    Section section;
++    section.title = sectionObject.value(QStringLiteral("title")).toString();
++    section.iconSvg = sectionObject.value(QStringLiteral("icon_svg")).toString();
++    section.master = sectionObject.value(QStringLiteral("master")).toString();
++    for (const auto &rowValue : sectionObject.value(QStringLiteral("rows")).toArray()) {
++      const auto rowObject = rowValue.toObject();
++      Row row;
++      row.key = rowObject.value(QStringLiteral("key")).toString();
++      if (row.key.isEmpty())
++        continue;
++      row.label = rowObject.value(QStringLiteral("label")).toString(row.key);
++      row.shortLabel = rowObject.value(QStringLiteral("short")).toString(row.label);
++      row.group = rowObject.value(QStringLiteral("group")).toString();
++      row.help = rowObject.value(QStringLiteral("help")).toString();
++      row.locked = rowObject.value(QStringLiteral("locked")).toString();
++      for (const auto &machine : rowObject.value(QStringLiteral("machines")).toArray())
++        if (!machine.toString().isEmpty())
++          row.machines << machine.toString();
++      for (const auto &choiceValue : rowObject.value(QStringLiteral("choices")).toArray()) {
++        const auto choiceObject = choiceValue.toObject();
++        const auto value = choiceObject.value(QStringLiteral("value")).toString();
++        if (!value.isEmpty())
++          row.choices.append({value, choiceObject.value(QStringLiteral("label")).toString(value)});
++      }
++      row.defaultValue = rowObject.value(QStringLiteral("default"));
++      section.rows.append(row);
++    }
++    // A master must be a plain switch of this section, or there is none.
++    bool masterOk = false;
++    for (const auto &row : std::as_const(section.rows))
++      masterOk = masterOk || (row.key == section.master && row.locked.isEmpty() && row.choices.isEmpty() &&
++                              row.machines.isEmpty());
++    if (!masterOk)
++      section.master.clear();
++    if (!section.rows.isEmpty())
++      m_sections.append(section);
++  }
++
++  static const QRegularExpression actionKey(QStringLiteral("^[a-z0-9-]{1,40}$"));
++  for (const auto &actionValue : root.value(QStringLiteral("actions")).toArray()) {
++    const auto actionObject = actionValue.toObject();
++    Action action;
++    action.key = actionObject.value(QStringLiteral("key")).toString();
++    if (!actionKey.match(action.key).hasMatch())
++      continue;
++    action.label = actionObject.value(QStringLiteral("label")).toString(action.key);
++    action.help = actionObject.value(QStringLiteral("help")).toString();
++    action.iconSvg = actionObject.value(QStringLiteral("icon_svg")).toString();
++    m_actions.append(action);
++  }
++  return true;
++}
++
++void ExtrasConfig::loadSettings()
++{
++  const auto data = readSmallFile(settingsFile());
++  m_settingsData = data;
++  m_settings = {};
++  m_settingsBroken = false;
++  if (data.isEmpty())
++    return;
++  QJsonParseError error;
++  const auto doc = QJsonDocument::fromJson(data, &error);
++  if (doc.isObject()) {
++    m_settings = doc.object();
++  } else {
++    m_settingsBroken = true;
++    qWarning().noquote() << "extras: settings unreadable, using the defaults:" << error.errorString();
++  }
++}
++
++bool ExtrasConfig::loadStatus()
++{
++  QJsonObject status;
++  QJsonObject theme;
++  qint64 themeWhen = 0;
++  QHash<QString, qint64> when;
++  bool running = false;
++  const auto runtime = runtimeDir();
++  if (!runtime.isEmpty()) {
++    const auto now = QDateTime::currentSecsSinceEpoch();
++    const QDir dir(runtime + QStringLiteral("/extras-status"));
++    for (const auto &name : dir.entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name)) {
++      const auto doc = QJsonDocument::fromJson(readSmallFile(dir.filePath(name)));
++      const auto root = doc.object();
++      const auto updated = static_cast<qint64>(root.value(QStringLiteral("updated")).toDouble());
++      if (now - updated > kStatusMaxAgeSecs || updated - now > kStatusMaxAgeSecs)
++        continue; // that helper has stopped (or its clock is off)
++      running = true;
++      if (root.value(QStringLiteral("theme")).isObject() && updated >= themeWhen) {
++        theme = root.value(QStringLiteral("theme")).toObject();
++        themeWhen = updated;
++      }
++      const auto rows = root.value(QStringLiteral("rows")).toObject();
++      for (auto it = rows.begin(); it != rows.end(); ++it) {
++        if (when.contains(it.key()) && when.value(it.key()) > updated)
++          continue;
++        when.insert(it.key(), updated);
++        status.insert(it.key(), it.value());
++      }
++    }
++  }
++  if (status == m_status && theme == m_theme && running == m_helpersRunning)
++    return false;
++  m_status = status;
++  m_theme = theme;
++  m_helpersRunning = running;
++  return true;
++}
++
++QString ExtrasConfig::machineName(const QString &machine) const
++{
++  return m_machineNames.value(machine).toString(machine);
++}
++
++bool ExtrasConfig::isOn(const Row &row, const QString &machine) const
++{
++  if (!row.locked.isEmpty())
++    return false;
++  auto value = m_settings.value(row.key);
++  auto fallback = row.defaultValue;
++  if (!machine.isEmpty()) {
++    value = value.toObject().value(machine);
++    if (fallback.isObject())
++      fallback = fallback.toObject().value(machine);
++  }
++  if (value.isBool())
++    return value.toBool();
++  return fallback.toBool(false);
++}
++
++QString ExtrasConfig::choice(const Row &row) const
++{
++  for (const auto &candidate : {m_settings.value(row.key), row.defaultValue}) {
++    for (const auto &c : row.choices)
++      if (c.value == candidate.toString())
++        return c.value;
++  }
++  return row.choices.isEmpty() ? QString() : row.choices.first().value;
++}
++
++void ExtrasConfig::setOn(const Row &row, const QString &machine, bool on)
++{
++  loadSettings(); // the helpers write this file too: start from what it says now, never a stale copy
++  if (!row.locked.isEmpty() || isOn(row, machine) == on)
++    return;
++  if (machine.isEmpty()) {
++    m_settings.insert(row.key, on);
++  } else {
++    // Keep every computer's value explicit, so a later change of default can't flip the others.
++    QJsonObject perMachine = m_settings.value(row.key).toObject();
++    for (const auto &m : row.machines)
++      if (!perMachine.value(m).isBool())
++        perMachine.insert(m, isOn(row, m));
++    perMachine.insert(machine, on);
++    m_settings.insert(row.key, perMachine);
++  }
++  save();
++}
++
++void ExtrasConfig::setChoice(const Row &row, const QString &value)
++{
++  loadSettings();
++  if (!row.locked.isEmpty() || choice(row) == value)
++    return;
++  m_settings.insert(row.key, value);
++  save();
++}
++
++bool ExtrasConfig::save()
++{
++  m_settings.insert(QStringLiteral("version"), 1);
++  const auto data = QJsonDocument(m_settings).toJson(QJsonDocument::Indented);
++  QSaveFile file(settingsFile());
++  if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
++    qWarning().noquote() << "extras: could not save" << settingsFile() << file.errorString();
++    return false;
++  }
++  m_settingsData = data;
++  m_settingsBroken = false;
++  Q_EMIT changed();
++  return true;
++}
++
++QString ExtrasConfig::status(const QString &key, const QString &machine, bool *problem) const
++{
++  const auto value = m_status.value(statusKey(key, machine));
++  if (problem)
++    *problem = value.toObject().value(QStringLiteral("problem")).toBool(false);
++  if (value.isString())
++    return value.toString();
++  return value.toObject().value(QStringLiteral("text")).toString();
++}
++
++bool ExtrasConfig::helpersRunning() const
++{
++  return m_helpersRunning;
++}
++
++QList<QColor> ExtrasConfig::themeColors() const
++{
++  static const QRegularExpression hex(QStringLiteral("^[0-9a-f]{6}$"));
++  QList<QColor> zones;
++  for (const auto &value : m_theme.value(QStringLiteral("zones")).toArray()) {
++    if (!hex.match(value.toString()).hasMatch())
++      return themeDesktop();
++    zones << QColor(QLatin1Char('#') + value.toString());
++  }
++  return zones.size() == 4 ? zones : themeDesktop();
++}
++
++QList<QColor> ExtrasConfig::themeDesktop() const
++{
++  static const QRegularExpression hex(QStringLiteral("^[0-9a-f]{6}$"));
++  const auto desktop = m_theme.value(QStringLiteral("desktop")).toString();
++  if (!hex.match(desktop).hasMatch())
++    return {};
++  const QColor color(QLatin1Char('#') + desktop);
++  return {color, color, color, color};
++}
++
++bool ExtrasConfig::runAction(const QString &key)
++{
++  bool known = false;
++  for (const auto &action : m_actions)
++    known = known || action.key == key;
++  const auto runtime = runtimeDir();
++  if (!known || runtime.isEmpty())
++    return false;
++  const auto dir = runtime + QStringLiteral("/extras-actions");
++  if (!QDir().mkpath(dir))
++    return false;
++  QSaveFile file(dir + QLatin1Char('/') + key);
++  if (!file.open(QIODevice::WriteOnly))
++    return false;
++  file.write(QByteArray::number(QDateTime::currentSecsSinceEpoch()) + '\n');
++  return file.commit();
++}
+diff --git a/src/lib/gui/ExtrasConfig.h b/src/lib/gui/ExtrasConfig.h
+new file mode 100644
+index 0000000000..8d0c3af667
+--- /dev/null
++++ b/src/lib/gui/ExtrasConfig.h
+@@ -0,0 +1,141 @@
++/*
++ * Deskflow -- mouse and keyboard sharing utility
++ * Local addition: switches for the helpers that run next to Deskflow.
++ * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
++ */
++
++#pragma once
++
++#include <QColor>
++#include <QJsonObject>
++#include <QJsonValue>
++#include <QList>
++#include <QObject>
++#include <QStringList>
++
++class QFileSystemWatcher;
++class QTimer;
++
++/**
++ * @brief Switches for the helpers that run next to Deskflow (clipsync, second-screen,
++ * deskbond).
++ *
++ * The helpers describe what can be switched in extras-catalog.json, which the
++ * deskbond service writes into this app's config folder. The user's choices are kept
++ * in extras.json next to it, and the helpers follow that file. Each helper reports how it is
++ * doing in $XDG_RUNTIME_DIR/app/<app id>/extras-status/<helper>.json, and buttons such as
++ * "Unstick keys" leave a request file in .../extras-actions/ for the service to act on.
++ */
++class ExtrasConfig : public QObject
++{
++  Q_OBJECT
++
++public:
++  struct Choice
++  {
++    QString value;
++    QString label;
++  };
++
++  struct Row
++  {
++    QString key;
++    QString label;
++    QString shortLabel;     // the label inside its section's window page ("Music" for "Pill: music")
++    QString group;          // a heading for parts of a section, such as "Tabs"
++    QString help;
++    QString locked;         // not empty: can't be switched, and this says why
++    QStringList machines;   // empty: one switch for both computers
++    QList<Choice> choices;  // not empty: a choice instead of a switch
++    QJsonValue defaultValue;
++  };
++
++  struct Section
++  {
++    QString title;
++    QString iconSvg;  // a symbolic icon, drawn in the window's colours
++    QString master;   // not empty: the key of the row that switches the whole section
++    QList<Row> rows;
++  };
++
++  struct Action
++  {
++    QString key;
++    QString label;
++    QString help;
++    QString iconSvg;
++  };
++
++  explicit ExtrasConfig(QObject *parent = nullptr);
++
++  bool available() const
++  {
++    return !m_sections.isEmpty();
++  }
++  const QList<Section> &sections() const
++  {
++    return m_sections;
++  }
++  const QList<Action> &actions() const
++  {
++    return m_actions;
++  }
++  QString machineName(const QString &machine) const;
++
++  bool isOn(const Row &row, const QString &machine = {}) const;
++  QString choice(const Row &row) const;
++  void setOn(const Row &row, const QString &machine, bool on);
++  void setChoice(const Row &row, const QString &value);
++
++  /// What the helpers last said about a row ("" when nothing recent), and whether that is a problem.
++  QString status(const QString &key, const QString &machine = {}, bool *problem = nullptr) const;
++  /// When no helper has reported for a while: the service isn't running.
++  bool helpersRunning() const;
++  /// The window's colours for the keyboard's four zones (right, centre, left, WASD): the user's keyboard
++  /// colours, else the desktop's accent; empty when the helpers say neither.
++  QList<QColor> themeColors() const;
++  // The desktop look's colours for this window while its part is on, else empty.
++  QJsonObject themeLook() const
++  {
++    return m_theme.value(QStringLiteral("look")).toObject();
++  }
++  /// The saved switches could not be read: the window shows the defaults until a switch is changed.
++  bool settingsBroken() const
++  {
++    return m_settingsBroken;
++  }
++
++  bool runAction(const QString &key);
++
++  QString settingsFile() const;
++  QString catalogFile() const;
++  QString runtimeDir() const;
++
++Q_SIGNALS:
++  void changed();
++  void catalogChanged();
++
++private:
++  void scheduleReload();
++  void reload();
++  bool loadCatalog();
++  void loadSettings();
++  bool loadStatus();
++  QList<QColor> themeDesktop() const;
++  bool save();
++  void watchPaths();
++
++  QList<Section> m_sections;
++  QList<Action> m_actions;
++  QJsonObject m_machineNames;
++  QByteArray m_catalogData;
++  QJsonObject m_settings;
++  QByteArray m_settingsData;
++  QJsonObject m_status; // status key -> {"text", "problem"}
++  QJsonObject m_theme;  // {"zones": [4 x "rrggbb"] or null, "desktop": "rrggbb" or null}
++  bool m_helpersRunning = false;
++  bool m_settingsBroken = false;
++  QFileSystemWatcher *m_watcher = nullptr;
++  QTimer *m_reloadTimer = nullptr;
++  QTimer *m_statusTimer = nullptr;
++};
+diff --git a/src/lib/gui/MainWindow.cpp b/src/lib/gui/MainWindow.cpp
+index 2f50f65f13..7eb09c6969 100644
+--- a/src/lib/gui/MainWindow.cpp
++++ b/src/lib/gui/MainWindow.cpp
+@@ -13,6 +13,7 @@
+ #include "Diagnostic.h"
+ #include "StyleUtils.h"
+ 
++#include "ExtrasConfig.h"
+ #include "dialogs/AboutDialog.h"
+ #include "dialogs/ClientConfigDialog.h"
+ #include "dialogs/FingerprintDialog.h"
+@@ -28,6 +29,7 @@
+ #include "gui/TlsUtility.h"
+ #include "gui/core/CoreProcess.h"
+ #include "gui/ipc/DaemonIpcClient.h"
++#include "gui/widgets/HomePage.h"
+ #include "gui/widgets/LogDock.h"
+ #include "net/FingerprintDatabase.h"
+ #include "widgets/StatusBar.h"
+@@ -39,7 +41,6 @@
+ #include <QLocalServer>
+ #include <QLocalSocket>
+ #include <QMenu>
+-#include <QMenuBar>
+ #include <QMessageBox>
+ #include <QNetworkAccessManager>
+ #include <QNetworkInterface>
+@@ -65,10 +66,7 @@ MainWindow::MainWindow()
+       m_daemonIpcClient{new ipc::DaemonIpcClient(this)},
+       m_logDock{new LogDock(this)},
+       m_statusBar{new StatusBar(this)},
+-      m_menuFile{new QMenu(this)},
+-      m_menuEdit{new QMenu(this)},
+-      m_menuView{new QMenu(this)},
+-      m_menuHelp{new QMenu(this)},
++      m_menu{new QMenu(this)},
+       m_actionAbout{new QAction(this)},
+       m_actionMinimize{new QAction(this)},
+       m_actionQuit{new QAction(this)},
+@@ -128,7 +126,8 @@ MainWindow::MainWindow()
+   QLocalServer::removeServer(m_guiSocketName);
+   m_guiDupeChecker->listen(m_guiSocketName);
+ 
+-  createMenuBar();
++  createMenu();
++  createHome();
+   setupControls();
+   updateText();
+   connectSlots();
+@@ -142,7 +141,7 @@ MainWindow::MainWindow()
+   if (TlsUtility::isEnabled()) {
+     if (Settings::value(Settings::Security::KeySize).toInt() < 2048) {
+       QMessageBox::information(
+-          this, kAppName,
++          this, kDisplayName,
+           tr("Your current TLS key is smaller than the minimum allowed size, A new key 2048-bit key will be generated.")
+       );
+       Settings::setValue(Settings::Security::KeySize, 2048);
+@@ -178,21 +177,20 @@ void MainWindow::restoreWindow()
+ {
+   auto windowGeometry = Settings::value(Settings::Gui::WindowGeometry).toRect();
+   const auto totalGeometry = QGuiApplication::primaryScreen()->availableGeometry();
+-  if (!windowGeometry.isValid()) {
+-    adjustSize();
+-    windowGeometry = geometry();
+-  } else {
+-    setGeometry(windowGeometry);
++  if (windowGeometry.width() < m_home->minimumWidth() || windowGeometry.height() < m_home->minimumHeight()) {
++    // Never saved, or saved by the small window from before this page: start roomy, with the log closed.
++    windowGeometry.setSize(QSize(1240, 900).boundedTo(totalGeometry.size() - QSize(40, 60)));
++    windowGeometry.moveCenter(totalGeometry.center());
++    m_logDock->hide();
++    Settings::setValue(Settings::Gui::LogExpanded, false);
++    Settings::setValue(Settings::Gui::WindowGeometry, windowGeometry);
+   }
+-  m_expandedSize = geometry().size();
++  setGeometry(windowGeometry);
+ 
+   if (!totalGeometry.contains(windowGeometry)) {
+     QRect screenGeometry = QGuiApplication::primaryScreen()->geometry();
+     move(screenGeometry.center() - rect().center());
+   }
+-
+-  if (!Settings::value(Settings::Gui::LogExpanded).toBool())
+-    setFixedSize(size());
+ }
+ 
+ void MainWindow::setupControls()
+@@ -228,7 +226,6 @@ void MainWindow::setupControls()
+   } else {
+     ui->btnSaveServerConfig->setIconSize(QSize(22, 22));
+   }
+-  setStatusBar(m_statusBar);
+ }
+ 
+ //////////////////////////////////////////////////////////////////////////////
+@@ -322,25 +319,7 @@ void MainWindow::toggleLogVisible(bool visible)
+     return;
+   }
+ 
+-  setFixedSize(16777215, 16777215);
+   Settings::setValue(Settings::Gui::LogExpanded, visible);
+-  if (visible) {
+-    if (m_logDock->isFloating()) {
+-      adjustSize();
+-      setFixedSize(size());
+-    } else {
+-      QTimer::singleShot(15, this, [&] { resize(m_expandedSize); });
+-    }
+-  } else {
+-    if (!m_logDock->isFloating()) {
+-      m_expandedSize = geometry().size();
+-    }
+-    m_logDock->hide();
+-    if (!m_logDock->isFloating()) {
+-      adjustSize();
+-    }
+-    setFixedSize(size());
+-  }
+   Settings::setValue(Settings::Gui::WindowGeometry, geometry());
+ }
+ 
+@@ -399,7 +378,7 @@ void MainWindow::coreProcessError(CoreProcess::Error error)
+       message.append(tr("\nAdditionally, check you are able to %1 the server config file: %2")
+                          .arg(mode, Settings::serverConfigFile()));
+     }
+-    QMessageBox::warning(this, kAppName, message);
++    QMessageBox::warning(this, kDisplayName, message);
+   }
+ }
+ 
+@@ -536,7 +515,7 @@ void MainWindow::updateModeControls()
+       (isClient && !Settings::value(Settings::Core::Interface).toString().isEmpty()) || isServer
+   );
+ 
+-  if (ui->lblIpAddresses->isVisible())
++  if (!ui->lblIpAddresses->isHidden()) // not isVisible(): the side panel may show something else
+     updateNetworkInfo();
+ 
+   if (isServer) {
+@@ -583,6 +562,7 @@ void MainWindow::updateModeControlLabels()
+     ui->btnToggleCore->setText(startText);
+     ui->btnToggleCore->setIcon(startIcon);
+   }
++  updateHome();
+ }
+ 
+ void MainWindow::updateSecurityIcon(bool visible)
+@@ -611,6 +591,7 @@ void MainWindow::serverConnectionConfigureClient(const QString &clientName)
+   m_serverConfigDialogVisible = true;
+   ServerConfigDialog dialog(this, m_serverConfig);
+   if (dialog.addClient(clientName) && dialog.exec() == QDialog::Accepted) {
++    saveArrangement();
+     m_coreProcess.restart();
+   }
+   m_serverConfigDialogVisible = false;
+@@ -657,28 +638,92 @@ void MainWindow::open()
+   }
+ }
+ 
+-void MainWindow::createMenuBar()
++void MainWindow::createMenu()
+ {
+-  m_menuFile->addAction(m_actionStartCore);
+-  m_menuFile->addAction(m_actionRestartCore);
+-  m_menuFile->addAction(m_actionStopCore);
+-  m_menuFile->addSeparator();
+-  m_menuFile->addAction(m_actionQuit);
+-
+-  m_menuEdit->addAction(m_actionSettings);
++  m_menu->addActions({m_actionStartCore, m_actionRestartCore, m_actionStopCore});
++  m_menu->addSeparator();
++  m_menu->addActions({m_actionSettings, m_logDock->toggleViewAction()});
++  m_menu->addSeparator();
++  m_menu->addActions({m_actionShowHelp, m_actionAbout});
++  m_menu->addSeparator();
++  m_menu->addAction(m_actionQuit);
++  addActions(m_menu->actions()); // so their shortcuts work while the menu is closed
+ 
+-  m_menuView->addAction(m_logDock->toggleViewAction());
+-
+-  m_menuHelp->addAction(m_actionAbout);
+-  m_menuHelp->addAction(m_actionShowHelp);
+-
+-  auto menuBar = new QMenuBar(this);
+-  menuBar->addMenu(m_menuFile);
+-  menuBar->addMenu(m_menuEdit);
+-  menuBar->addMenu(m_menuView);
+-  menuBar->addMenu(m_menuHelp);
++  m_extras = new ExtrasConfig(this);
++  m_trayExtras = new QMenu(tr("Features"), this);
++  // Queued: a menu action's own toggle leads here, and the rebuild deletes that action.
++  connect(
++      m_extras, &ExtrasConfig::changed, this, [this] { populateExtrasMenu(m_trayExtras); }, Qt::QueuedConnection
++  );
++}
+ 
+-  setMenuBar(menuBar);
++void MainWindow::createHome()
++{
++  // The settings of mouse and keyboard sharing go into the page's side panel.
++  auto sharing = new QWidget(this);
++  sharing->setObjectName(QStringLiteral("sharing"));
++  auto layout = new QVBoxLayout(sharing);
++  layout->setContentsMargins(0, 6, 10, 6);
++  layout->setSpacing(10);
++  layout->addWidget(takeCentralWidget());
++  // Made for a wide window: full-width rows, all lined up.
++  for (auto *row : {ui->_2->layout(), ui->horizontalLayout_5->layout(), ui->verticalLayout->layout(),
++                    ui->horizontalLayout->layout(), ui->horizontalLayout_2->layout()})
++    row->setContentsMargins(0, 0, 0, 0);
++  ui->_2->setSpacing(10);
++  ui->horizontalLayout_2->setSpacing(10);
++  ui->verticalLayout->setSpacing(14);
++  for (auto *button : {ui->btnConfigureServer, ui->btnConfigureClient, ui->btnToggleCore})
++    button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
++  ui->horizontalLayout_4->removeItem(ui->horizontalSpacer);
++  delete ui->horizontalSpacer;
++  const auto addButton = [&](const QString &text, QAction *action) {
++    auto button = new QPushButton(text, sharing);
++    button->setFixedHeight(32);
++    connect(button, &QPushButton::clicked, action, &QAction::trigger);
++    layout->addWidget(button);
++  };
++  addButton(tr("Preferences"), m_actionSettings);
++  addButton(tr("Show or hide the log"), m_logDock->toggleViewAction());
++  layout->addStretch(1);
++
++  m_home = new HomePage(m_extras, sharing, m_statusBar, m_menu, this);
++  connect(m_home, &HomePage::sharingSwitched, this, [this] {
++    ui->btnToggleCore->click();
++    updateHome(); // the switch moved by itself: back to how things are if nothing started
++  });
++  setCentralWidget(m_home);
++  updateIconTheme(); // the page has set the app's colours
++}
++
++void MainWindow::updateHome()
++{
++  const bool started = m_coreProcess.isStarted();
++  const auto own = Settings::value(Settings::Core::ComputerName).toString();
++  QList<HomePage::Computer> computers;
++  if (m_coreProcess.mode() == CoreMode::Client) {
++    const auto host = ui->lineHostname->text().section(QLatin1Char(','), 0, 0).trimmed();
++    computers << HomePage::Computer{own, started};
++    if (!host.isEmpty())
++      computers << HomePage::Computer{host, started && m_coreProcess.connectionState() == ConnectionState::Connected};
++  } else {
++    auto clients = started ? m_clients : QStringList();
++    if (!m_serverConfig.useExternalConfig()) {
++      for (const auto &computer : std::as_const(m_serverConfig).computers()) {
++        if (computer.isNull())
++          continue;
++        bool connected = started && computer.name() == own;
++        for (const auto &name : QStringList{computer.name()} + computer.aliases())
++          connected = clients.removeAll(name) > 0 || connected;
++        computers << HomePage::Computer{computer.name(), connected};
++      }
++    }
++    if (computers.isEmpty())
++      computers << HomePage::Computer{own, started};
++    for (const auto &name : std::as_const(clients))
++      computers << HomePage::Computer{name, true};
++  }
++  m_home->setSharing(started, ui->btnToggleCore->isEnabled(), computers);
+ }
+ 
+ void MainWindow::setupTrayIcon()
+@@ -689,18 +734,109 @@ void MainWindow::setupTrayIcon()
+   );
+   trayMenu->insertSeparator(m_actionMinimize);
+   trayMenu->insertSeparator(m_actionTrayQuit);
++  trayMenu->insertMenu(m_actionMinimize, m_trayExtras);
++  trayMenu->insertSeparator(m_actionMinimize);
+   m_trayIcon->setContextMenu(trayMenu);
++  populateExtrasMenu(m_trayExtras);
+ 
+   setTrayIcon();
+   m_trayIcon->show();
+ }
+ 
++void MainWindow::populateExtrasMenu(QMenu *menu)
++{
++  // Qt numbers tray menu items with 16-bit ids that wrap around. Rebuilding this menu on every status update used
++  // them up until new items took the ids of the tray's own items, and GNOME showed mixed-up labels and ticks.
++  // So the menu is rebuilt only when what it shows changes; otherwise only the ticks move, in place.
++  // shortcut: each rebuild still spends ~50 ids, so ~1300 real changes in one run would wrap again; reuse the
++  // actions if that ever happens.
++  struct Switch
++  {
++    ExtrasConfig::Row row;
++    QString machine, label, id;
++  };
++  // A section's switches, its master first; locked rows and choices only appear in the main window.
++  const auto switchesOf = [this](const ExtrasConfig::Section &section) {
++    QList<Switch> list;
++    for (const auto &row : section.rows) {
++      if (!row.locked.isEmpty() || !row.choices.isEmpty())
++        continue;
++      const auto machines = row.machines.isEmpty() ? QStringList{QString()} : row.machines;
++      for (int i = 0; i < machines.size(); ++i) {
++        const auto &machine = machines.at(i);
++        const auto label =
++            machine.isEmpty() ? row.label : QStringLiteral("%1 (%2)").arg(row.label, m_extras->machineName(machine));
++        Switch entry{row, machine, label, row.key + QLatin1Char('@') + machine};
++        if (row.key == section.master)
++          list.insert(i, entry);
++        else
++          list.append(entry);
++      }
++    }
++    return list;
++  };
++
++  QString shape = m_extras->available() ? QStringLiteral("up") : QStringLiteral("down");
++  QHash<QString, bool> ticks;
++  for (const auto &section : m_extras->sections()) {
++    shape += QLatin1Char('\n') + section.title + QLatin1Char('\t') + section.master;
++    for (const auto &entry : switchesOf(section)) {
++      shape += QLatin1Char('\t') + entry.id + QLatin1Char('\t') + entry.label;
++      ticks.insert(entry.id, m_extras->isOn(entry.row, entry.machine));
++    }
++  }
++  for (const auto &extraAction : m_extras->actions())
++    shape += QLatin1Char('\n') + extraAction.key + QLatin1Char('\t') + extraAction.label;
++
++  if (menu->property("extrasShape").toString() == shape) {
++    for (auto *action : menu->findChildren<QAction *>())
++      if (const auto id = action->data().toString(); ticks.contains(id))
++        action->setChecked(ticks.value(id));
++    return;
++  }
++  menu->setProperty("extrasShape", shape);
++
++  // The submenus belong to this menu, and clear() keeps them: they go first.
++  for (auto *submenu : menu->findChildren<QMenu *>(Qt::FindDirectChildrenOnly))
++    submenu->deleteLater();
++  menu->clear();
++  if (!m_extras->available()) {
++    menu->addAction(tr("Deskbond service not running"))->setEnabled(false);
++  }
++  // One submenu per feature: its master switch first, then its parts.
++  for (const auto &section : m_extras->sections()) {
++    auto submenu = menu->addMenu(section.title);
++    const auto switches = switchesOf(section);
++    for (qsizetype i = 0; i < switches.size(); ++i) {
++      const auto &entry = switches.at(i);
++      auto action = submenu->addAction(entry.label);
++      action->setCheckable(true);
++      action->setChecked(ticks.value(entry.id));
++      action->setData(entry.id);
++      connect(action, &QAction::triggered, this, [this, row = entry.row, machine = entry.machine](bool on) {
++        m_extras->setOn(row, machine, on);
++      });
++      if (entry.row.key == section.master && i + 1 < switches.size() && switches.at(i + 1).row.key != section.master)
++        submenu->addSeparator();
++    }
++    submenu->menuAction()->setEnabled(!submenu->isEmpty());
++  }
++  if (!m_extras->actions().isEmpty()) {
++    auto fixes = menu->addMenu(tr("Quick fixes"));
++    for (const auto &extraAction : m_extras->actions()) {
++      connect(fixes->addAction(extraAction.label), &QAction::triggered, this, [this, key = extraAction.key] {
++        m_extras->runAction(key);
++      });
++    }
++  }
++}
++
+ void MainWindow::applyConfig()
+ {
+   if (Settings::value(Settings::Gui::ShowVersionInTitle).toBool()) {
+-    setWindowTitle(QStringLiteral("%1 - %2").arg(kAppName, kDisplayVersion));
++    setWindowTitle(QStringLiteral("%1 - %2").arg(kDisplayName, kDisplayVersion));
+   } else {
+-    setWindowTitle(kAppName);
++    setWindowTitle(kDisplayName);
+   }
+ 
+   if (const auto host = Settings::value(Settings::Client::RemoteHost).toString(); !host.isEmpty())
+@@ -807,7 +943,7 @@ void MainWindow::handleConnectionRefused(deskflow::core::ConnectionRefusal reaso
+ 
+   const auto address = Settings::value(Settings::Client::RemoteHost).toString();
+   QMessageBox::warning(
+-      this, tr("%1 Connection Error").arg(kAppName),
++      this, tr("%1 Connection Error").arg(kDisplayName),
+       tr("<p>Failed to connect to the server '%1'.</p>"
+          "<p>A Client with your name is already connected to the server.</p>"
+          "Please ensure that you're using a unique name and that only a "
+@@ -941,7 +1077,10 @@ void MainWindow::updateStatus()
+     updateNetworkInfo();
+     ui->btnEditName->setVisible(process == Stopped);
+   }
++  if (process != Started)
++    m_clients.clear();
+   m_statusBar->setStatus(connection, process, isServer);
++  updateHome();
+ }
+ 
+ void MainWindow::coreProcessStateChanged(ProcessState state)
+@@ -1028,7 +1167,7 @@ void MainWindow::changeEvent(QEvent *e)
+     updateModeControlLabels();
+     updateNetworkInfo();
+     updateStatus();
+-    serverClientsChanged({});
++    serverClientsChanged(m_clients);
+     updateText();
+   }
+ }
+@@ -1049,22 +1188,17 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event)
+ 
+ void MainWindow::updateText()
+ {
+-  m_menuFile->setTitle(tr("&File"));
+-  m_menuEdit->setTitle(tr("&Edit"));
+-  m_menuView->setTitle(tr("&View"));
+-  m_menuHelp->setTitle(tr("&Help"));
+-
+   m_actionMinimize->setText(tr("&Minimize to tray"));
+   m_actionQuit->setText(tr("&Quit"));
+   m_actionTrayQuit->setText(tr("&Quit"));
+   //: %1 will be the replaced with the appname
+-  m_actionRestore->setText(tr("&Open %1").arg(kAppName));
++  m_actionRestore->setText(tr("&Open %1").arg(kDisplayName));
+   m_actionSettings->setText(tr("&Preferences"));
+   m_actionStartCore->setText(tr("&Start"));
+   m_actionRestartCore->setText(tr("Rest&art"));
+   m_actionStopCore->setText(tr("S&top"));
+   //: %1 will be the replaced with the appname
+-  m_actionAbout->setText(tr("About %1...").arg(kAppName));
++  m_actionAbout->setText(tr("About %1...").arg(kDisplayName));
+ 
+   m_actionShowHelp->setText(tr("View &Help"));
+ 
+@@ -1086,9 +1220,19 @@ void MainWindow::showConfigureServer(const QString &message)
+ {
+   ServerConfigDialog dialog(this, serverConfig());
+   dialog.message(message);
+-  if ((dialog.exec() == QDialog::Accepted) && m_coreProcess.isStarted()) {
++  if (dialog.exec() != QDialog::Accepted)
++    return;
++  saveArrangement();
++  if (m_coreProcess.isStarted())
+     m_coreProcess.restart();
+-  }
++}
++
++// Right away, not only when the app closes: a power cut must not undo it, and file drags read the side from there.
++void MainWindow::saveArrangement()
++{
++  m_serverConfig.commit();
++  Settings::save(false);
++  updateHome();
+ }
+ 
+ void MainWindow::showConfigureClient()
+@@ -1111,6 +1255,7 @@ void MainWindow::updateComputerName()
+   ui->lblComputerName->setText(computerName);
+   ui->lineEditName->setText(computerName);
+   m_serverConfig.updateServerName();
++  updateHome();
+ }
+ 
+ void MainWindow::showAndActivate()
+@@ -1205,7 +1350,9 @@ void MainWindow::serverClientsChanged(const QStringList &clients)
+ {
+   if (m_coreProcess.mode() != CoreMode::Server || !m_coreProcess.isStarted())
+     return;
++  m_clients = clients;
+   m_statusBar->setServerClients(clients);
++  updateHome();
+ }
+ 
+ void MainWindow::daemonIpcClientConnectionFailed()
+@@ -1222,6 +1369,7 @@ void MainWindow::toggleCanRunCore(bool enableButtons)
+   ui->btnRestartCore->setEnabled(enableButtons && isStarted);
+   m_actionStartCore->setEnabled(enableButtons);
+   m_actionStopCore->setEnabled(enableButtons && isStarted);
++  updateHome();
+ }
+ 
+ void MainWindow::remoteHostChanged(const QString &newRemoteHost)
+diff --git a/src/lib/gui/MainWindow.h b/src/lib/gui/MainWindow.h
+index bd35e57562..124763bf58 100644
+--- a/src/lib/gui/MainWindow.h
++++ b/src/lib/gui/MainWindow.h
+@@ -30,6 +30,8 @@ class QMenu;
+ class QLocalServer;
+ 
+ class DeskflowApplication;
++class ExtrasConfig;
++class HomePage;
+ class LogDock;
+ class StatusBar;
+ 
+@@ -112,8 +114,12 @@ private:
+   void updateModeControlLabels();
+   std::unique_ptr<Ui::MainWindow> ui;
+ 
+-  void createMenuBar();
++  void createMenu();
++  void createHome();
+   void setupTrayIcon();
++  void populateExtrasMenu(QMenu *menu);
++  void updateHome();
++  void saveArrangement();
+   void applyConfig();
+   void setTrayIcon();
+   void handleUnrecognisedClient(const QString &clientName);
+@@ -175,7 +181,6 @@ private:
+   QSet<QString> m_ignoredClients;
+   bool m_newClientPromptShowing = false;
+   bool m_serverConfigDialogVisible = false;
+-  QSize m_expandedSize = QSize();
+   QStringList m_checkedClients;
+   QStringList m_checkedServers;
+   QSystemTrayIcon *m_trayIcon = nullptr;
+@@ -185,11 +190,14 @@ private:
+   LogDock *m_logDock;
+   StatusBar *m_statusBar = nullptr;
+ 
+-  // Window Menu
+-  QMenu *m_menuFile = nullptr;
+-  QMenu *m_menuEdit = nullptr;
+-  QMenu *m_menuView = nullptr;
+-  QMenu *m_menuHelp = nullptr;
++  // Local addition: the page that fills the window, and its menu
++  HomePage *m_home = nullptr;
++  QMenu *m_menu = nullptr;
++  QStringList m_clients;
++
++  // Local addition: switches for the helpers next to Deskflow (clipsync, deskbond)
++  ExtrasConfig *m_extras = nullptr;
++  QMenu *m_trayExtras = nullptr;
+ 
+   // Window Actions
+   QAction *m_actionAbout = nullptr;
+diff --git a/src/lib/gui/MainWindow.ui b/src/lib/gui/MainWindow.ui
+index 733be38ca6..75174f3f7e 100644
+--- a/src/lib/gui/MainWindow.ui
++++ b/src/lib/gui/MainWindow.ui
+@@ -134,19 +134,19 @@
+          </property>
+         </spacer>
+        </item>
+-       <item>
+-        <widget class="QLabel" name="lblIpAddresses">
+-         <property name="sizePolicy">
+-          <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
+-           <horstretch>0</horstretch>
+-           <verstretch>0</verstretch>
+-          </sizepolicy>
+-         </property>
+-        </widget>
+-       </item>
+       </layout>
+      </widget>
+     </item>
++    <item>
++     <widget class="QLabel" name="lblIpAddresses">
++      <property name="sizePolicy">
++       <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
++        <horstretch>0</horstretch>
++        <verstretch>0</verstretch>
++       </sizepolicy>
++      </property>
++     </widget>
++    </item>
+     <item>
+      <widget class="QGroupBox" name="groupBox">
+       <property name="sizePolicy">
+@@ -167,7 +167,7 @@
+            <verstretch>0</verstretch>
+           </sizepolicy>
+          </property>
+-         <layout class="QHBoxLayout" name="horizontalLayout">
++         <layout class="QVBoxLayout" name="horizontalLayout">
+           <item>
+            <widget class="QRadioButton" name="rbModeServer">
+             <property name="sizePolicy">
+@@ -207,7 +207,7 @@
+            <verstretch>0</verstretch>
+           </sizepolicy>
+          </property>
+-         <layout class="QHBoxLayout" name="horizontalLayout_2">
++         <layout class="QVBoxLayout" name="horizontalLayout_2">
+           <item>
+            <widget class="QWidget" name="serverOptions" native="true">
+             <property name="sizePolicy">
+@@ -328,7 +328,7 @@
+               <verstretch>0</verstretch>
+              </sizepolicy>
+             </property>
+-            <layout class="QHBoxLayout" name="horizontalLayout_3">
++            <layout class="QVBoxLayout" name="horizontalLayout_3">
+              <property name="leftMargin">
+               <number>0</number>
+              </property>
+@@ -341,47 +341,6 @@
+              <property name="bottomMargin">
+               <number>0</number>
+              </property>
+-             <item>
+-              <widget class="QPushButton" name="btnConfigureClient">
+-               <property name="sizePolicy">
+-                <sizepolicy hsizetype="Maximum" vsizetype="Fixed">
+-                 <horstretch>0</horstretch>
+-                 <verstretch>0</verstretch>
+-                </sizepolicy>
+-               </property>
+-               <property name="minimumSize">
+-                <size>
+-                 <width>0</width>
+-                 <height>32</height>
+-                </size>
+-               </property>
+-               <property name="maximumSize">
+-                <size>
+-                 <width>16777215</width>
+-                 <height>32</height>
+-                </size>
+-               </property>
+-               <property name="text">
+-                <string>&amp;Configure Client</string>
+-               </property>
+-              </widget>
+-             </item>
+-             <item>
+-              <spacer name="horizontalSpacer_3">
+-               <property name="orientation">
+-                <enum>Qt::Orientation::Horizontal</enum>
+-               </property>
+-               <property name="sizeType">
+-                <enum>QSizePolicy::Policy::Fixed</enum>
+-               </property>
+-               <property name="sizeHint" stdset="0">
+-                <size>
+-                 <width>20</width>
+-                 <height>5</height>
+-                </size>
+-               </property>
+-              </spacer>
+-             </item>
+              <item>
+               <widget class="QLabel" name="m_pLabelServerName">
+                <property name="sizePolicy">
+@@ -411,6 +370,31 @@
+                </property>
+               </widget>
+              </item>
++             <item>
++              <widget class="QPushButton" name="btnConfigureClient">
++               <property name="sizePolicy">
++                <sizepolicy hsizetype="Maximum" vsizetype="Fixed">
++                 <horstretch>0</horstretch>
++                 <verstretch>0</verstretch>
++                </sizepolicy>
++               </property>
++               <property name="minimumSize">
++                <size>
++                 <width>0</width>
++                 <height>32</height>
++                </size>
++               </property>
++               <property name="maximumSize">
++                <size>
++                 <width>16777215</width>
++                 <height>32</height>
++                </size>
++               </property>
++               <property name="text">
++                <string>&amp;Configure Client</string>
++               </property>
++              </widget>
++             </item>
+             </layout>
+            </widget>
+           </item>
+diff --git a/src/lib/gui/Messages.cpp b/src/lib/gui/Messages.cpp
+index 950bf59c59..f3474dc7ba 100644
+--- a/src/lib/gui/Messages.cpp
++++ b/src/lib/gui/Messages.cpp
+@@ -38,12 +38,12 @@ void raiseCriticalDialog()
+ void showErrorDialog(const QString &message, const QString &fileLine, QtMsgType type)
+ {
+   auto errorType = QtFatalMsg ? QObject::tr("fatal error") : QObject::tr("error");
+-  auto title = QStringLiteral("%1 %2").arg(kAppName, errorType);
++  auto title = QStringLiteral("%1 %2").arg(kDisplayName, errorType);
+   auto text = QObject::tr(
+                   R"(<p>Please <a href="%1">report a bug</a>)"
+                   " and copy/paste the following error:</p><pre>v%2\n%3\n%4</pre>"
+   )
+-                  .arg(kUrlHelp, kVersion, message, fileLine);
++                  .arg(QStringLiteral("https://github.com/muhammad-usama-aleem/deskbond/issues"), kVersion, message, fileLine);
+ 
+   if (type == QtFatalMsg) {
+     text.prepend(QObject::tr("<p>Sorry, a fatal error has occurred and the application must now exit.</p>\n"));
+@@ -114,7 +114,7 @@ void showCloseReminder(QWidget *parent)
+                      "<p>%1 will continue to run in the background and can be accessed via the %1 icon in your "
+                      "system notifications area. This setting can be disabled.</p>"
+   )
+-                     .arg(kAppName);
++                     .arg(kDisplayName);
+ 
+ #if defined(Q_OS_LINUX)
+   message.append(
+@@ -122,29 +122,29 @@ void showCloseReminder(QWidget *parent)
+           "<p>On Linux systems using GNOME 3, the notification area might be disabled. "
+           R"(You may need to <a href="%1">enable an extension</a> to see the %2 tray icon.</p>)"
+       )
+-          .arg(kUrlGnomeTrayFix, kAppName)
++          .arg(kUrlGnomeTrayFix, kDisplayName)
+   );
+ #endif
+ 
+-  QMessageBox::information(parent, kAppName, message);
++  QMessageBox::information(parent, kDisplayName, message);
+ }
+ 
+ void showFirstServerStartMessage(QWidget *parent)
+ {
+   QMessageBox::information(
+-      parent, QObject::tr("%1 Server").arg(kAppName),
++      parent, QObject::tr("%1 Server").arg(kDisplayName),
+       QObject::tr(
+           "<p>Great, the %1 server is now running.</p>"
+           "<p>Now you can connect your client computers to this server. "
+           "You should see a prompt here on the server when a new client tries to connect.</p>"
+       )
+-          .arg(kAppName)
++          .arg(kDisplayName)
+   );
+ }
+ 
+ void showFirstConnectedMessage(QWidget *parent)
+ {
+-  auto message = QObject::tr("<p>%1 is now connected!</p>").arg(kAppName);
++  auto message = QObject::tr("<p>%1 is now connected!</p>").arg(kDisplayName);
+ 
+   if (Settings::value(Settings::Core::CoreMode).value<Settings::CoreMode>() == Settings::Server) {
+     message.append(
+@@ -168,7 +168,7 @@ void showFirstConnectedMessage(QWidget *parent)
+             "the background, you'll need to keep this window open or minimized "
+             "to keep %1 running.</p>"
+         )
+-            .arg(kAppName)
++            .arg(kDisplayName)
+     );
+   } else {
+     message.append(
+@@ -176,11 +176,11 @@ void showFirstConnectedMessage(QWidget *parent)
+             "<p>You can now close this window and %1 will continue to run in "
+             "the background. This setting can be disabled.</p>"
+         )
+-            .arg(kAppName)
++            .arg(kDisplayName)
+     );
+   }
+ 
+-  const auto title = QObject::tr("%1 Connected").arg(kAppName);
++  const auto title = QObject::tr("%1 Connected").arg(kDisplayName);
+   QMessageBox::information(parent, title, message);
+ }
+ 
+@@ -191,7 +191,7 @@ bool showNewClientPrompt(QWidget *parent, const QString &clientName)
+     // When peer auth is enabled you will be prompted to allow the connection before seeing this dialog.
+     // This is why we do not show a dialog with an option to ignore the new client
+     QMessageBox::information(
+-        parent, QObject::tr("%1 - New Client").arg(kAppName),
++        parent, QObject::tr("%1 - New Client").arg(kDisplayName),
+         QObject::tr(
+             "A new client called '%1' has been accepted. You'll need to add it to your server's computer layout."
+         )
+@@ -218,7 +218,7 @@ bool showUpdateCheckOption(QWidget *parent)
+           "<p>Checking for updates requires an Internet connection.</p>"
+           "<p>URL: <pre>%2</pre></p>"
+       )
+-          .arg(kAppName, Settings::value(Settings::Gui::UpdateCheckUrl).toString())
++          .arg(kDisplayName, Settings::value(Settings::Gui::UpdateCheckUrl).toString())
+   );
+ 
+   message.exec();
+@@ -244,7 +244,7 @@ bool showDaemonOffline(QWidget *parent)
+           "<p>If you did not stop the background service intentionally, there may be a problem with it. "
+           "Please retry or try restarting the %1 service from the Windows services program.</p>"
+       )
+-          .arg(kAppName)
++          .arg(kDisplayName)
+   );
+   message.exec();
+ 
+diff --git a/src/lib/gui/dialogs/AboutDialog.cpp b/src/lib/gui/dialogs/AboutDialog.cpp
+index 006cac80e7..770d1ef33c 100644
+--- a/src/lib/gui/dialogs/AboutDialog.cpp
++++ b/src/lib/gui/dialogs/AboutDialog.cpp
+@@ -30,7 +30,7 @@ AboutDialog::AboutDialog(QWidget *parent) : QDialog(parent), ui{std::make_unique
+   connect(ui->btnCopyVersion, &QPushButton::clicked, this, &AboutDialog::copyVersionText);
+ 
+   ui->lblVersion->setText(kDisplayVersion);
+-  ui->lblDescription->setText(kAppDescription);
++  ui->lblDescription->setText(QStringLiteral("%1\nBased on %2 (github.com/deskflow/deskflow)").arg(kAppDescription, kAppName));
+   ui->lblCopyright->setText(kCopyright);
+ 
+   // Use non-breaking space in each awesome dev name so names are not split across lines.
+@@ -50,7 +50,7 @@ AboutDialog::AboutDialog(QWidget *parent) : QDialog(parent), ui{std::make_unique
+ void AboutDialog::copyVersionText() const
+ {
+   QString infoString = QStringLiteral("%1: %2 (%3)\nQt: %4\nSystem: %5")
+-                           .arg(kAppName, kVersion, kVersionGitSha, qVersion(), QSysInfo::prettyProductName());
++                           .arg(kDisplayName, kVersion, kVersionGitSha, qVersion(), QSysInfo::prettyProductName());
+   if (Settings::isPortableMode()) {
+     infoString.append(QStringLiteral("\nPortable Mode"));
+   }
+diff --git a/src/lib/gui/dialogs/AboutDialog.ui b/src/lib/gui/dialogs/AboutDialog.ui
+index 1738233519..2e12ddacc8 100644
+--- a/src/lib/gui/dialogs/AboutDialog.ui
++++ b/src/lib/gui/dialogs/AboutDialog.ui
+@@ -20,7 +20,7 @@
+    </sizepolicy>
+   </property>
+   <property name="windowTitle">
+-   <string>About Deskflow</string>
++   <string>About Deskbond</string>
+   </property>
+   <property name="windowIcon">
+    <iconset theme="help-about"/>
+@@ -105,7 +105,7 @@ p, li { white-space: pre-wrap; }
+          </font>
+         </property>
+         <property name="text">
+-         <string notr="true">Deskflow</string>
++         <string notr="true">Deskbond</string>
+         </property>
+         <property name="scaledContents">
+          <bool>false</bool>
+diff --git a/src/lib/gui/dialogs/ComputerSettingsDialog.cpp b/src/lib/gui/dialogs/ComputerSettingsDialog.cpp
+index 4354d5c7e4..d47474356c 100644
+--- a/src/lib/gui/dialogs/ComputerSettingsDialog.cpp
++++ b/src/lib/gui/dialogs/ComputerSettingsDialog.cpp
+@@ -32,6 +32,8 @@ ComputerSettingsDialog::ComputerSettingsDialog(QWidget *parent, Computer *comput
+   ui->buttonBox->button(QDialogButtonBox::Cancel)->setFocus();
+ 
+   ui->lineNameEdit->setText(m_computer->name());
++  if (m_computer->name().isEmpty())
++    ui->lineNameEdit->setFocus(); // a new computer: its name comes first
+ 
+   const auto valNameError = new validators::ValidationError(this, ui->lblNameError);
+   const auto valName = new validators::ComputerLineNameValidator(ui->lineNameEdit, valNameError, computers);
+diff --git a/src/lib/gui/dialogs/HelpDialog.cpp b/src/lib/gui/dialogs/HelpDialog.cpp
+index d3acc0876a..3c0b2a7116 100644
+--- a/src/lib/gui/dialogs/HelpDialog.cpp
++++ b/src/lib/gui/dialogs/HelpDialog.cpp
+@@ -75,7 +75,7 @@ void HelpDialog::changeEvent(QEvent *e)
+ 
+ void HelpDialog::updateText()
+ {
+-  setWindowTitle(tr("%1 Help").arg(kAppName));
++  setWindowTitle(tr("%1 Help").arg(kDisplayName));
+   m_btnClose->setText(tr("Close"));
+ }
+ 
+diff --git a/src/lib/gui/dialogs/ServerConfigDialog.cpp b/src/lib/gui/dialogs/ServerConfigDialog.cpp
+index c3324e18cd..0cb51860dc 100644
+--- a/src/lib/gui/dialogs/ServerConfigDialog.cpp
++++ b/src/lib/gui/dialogs/ServerConfigDialog.cpp
+@@ -41,14 +41,12 @@ ServerConfigDialog::ServerConfigDialog(QWidget *parent, ServerConfig &config)
+ 
+   loadFromConfig();
+ 
+-  ui->lblRemoveComputer->setPixmap(QIcon::fromTheme("user-trash").pixmap(QSize(64, 64)));
+-  ui->lblNewComputer->setEnabled(!model().isFull());
+-  ui->lblNewComputer->setPixmap(QIcon::fromTheme("video-display").pixmap(QSize(64, 64)));
+   ui->btnBrowseConfigFile->setIcon(QIcon::fromTheme(QIcon::ThemeIcon::DocumentOpen));
+ 
+   if (!deskflow::platform::isWindows())
+     ui->cbWin32KeepForeground->setVisible(false);
+   initConnections();
++  updateSelectedComputer();
+ }
+ 
+ ServerConfigDialog::~ServerConfigDialog() = default;
+@@ -350,10 +348,16 @@ void ServerConfigDialog::addClient()
+   addComputer("", false);
+ }
+ 
+-void ServerConfigDialog::onComputerRemoved()
++void ServerConfigDialog::updateSelectedComputer() const
+ {
+-  ui->lblNewComputer->setEnabled(true);
+-  setButtonBoxEnabledButtons();
++  bool problem = false;
++  const auto name = ui->computerSetupView->selected();
++  const auto about = ui->computerSetupView->describe(&problem);
++  ui->lblSelected->setText(problem || name.isEmpty() ? about : QStringLiteral("%1 · %2").arg(name, about));
++  ui->lblSelected->setStyleSheet(problem ? QStringLiteral("color: #e5a50a;") : QString());
++  ui->btnAddComputer->setEnabled(!m_computerSetupModel.isFull());
++  ui->btnComputerSettings->setEnabled(!name.isEmpty());
++  ui->btnRemoveComputer->setEnabled(!name.isEmpty() && !ui->computerSetupView->selectedIsServer());
+ }
+ 
+ void ServerConfigDialog::toggleExternalConfig(bool checked)
+@@ -372,7 +376,7 @@ bool ServerConfigDialog::browseConfigFile()
+   const auto deskflowConfigFilter = tr("%1 Configurations (*.conf);;All files (*.*)");
+ 
+   QString fileName =
+-      QFileDialog::getOpenFileName(this, tr("Browse for a config file"), "", deskflowConfigFilter.arg(kAppName));
++      QFileDialog::getOpenFileName(this, tr("Browse for a config file"), "", deskflowConfigFilter.arg(kDisplayName));
+ 
+   if (!fileName.isEmpty()) {
+     ui->lineConfigFile->setText(fileName);
+@@ -419,6 +423,7 @@ void ServerConfigDialog::loadFromConfig()
+     Computer serverComputer(serverConfig().getServerName());
+     serverComputer.markAsServer();
+     model().computer(m_columns / 2, m_rows / 2) = serverComputer;
++    ui->computerSetupView->setModel(&m_computerSetupModel); // it has just joined
+   } else {
+     server->markAsServer();
+   }
+@@ -431,10 +436,6 @@ void ServerConfigDialog::resetFromSettings()
+   m_serverConfig.setConfigFile(m_originalServerConfigUsesExternalFile);
+   m_serverConfig.setUseExternalConfig(m_originalServerConfigIsExternal);
+   loadFromConfig();
+-  if (ui->tabWidget->currentWidget() == ui->tabComputers) {
+-    ui->computerSetupView->reset();
+-    ui->computerSetupView->update();
+-  }
+ }
+ 
+ void ServerConfigDialog::refreshControls()
+@@ -468,7 +469,10 @@ void ServerConfigDialog::initConnections() const
+   connect(m_buttonBox, &SettingsDialogButtonBox::reset, this, &ServerConfigDialog::resetFromSettings);
+   connect(m_buttonBox, &SettingsDialogButtonBox::restoreDefault, this, &ServerConfigDialog::restoreFromDefaults);
+   connect(ui->tabWidget, &QTabWidget::currentChanged, this, &ServerConfigDialog::setButtonBoxEnabledButtons);
+-  connect(ui->lblRemoveComputer, &RemoveComputerWidget::computerRemoved, this, &ServerConfigDialog::onComputerRemoved);
++  connect(ui->computerSetupView, &ComputerSetupView::selectionChanged, this, &ServerConfigDialog::updateSelectedComputer);
++  connect(ui->btnAddComputer, &QPushButton::clicked, this, qOverload<>(&ServerConfigDialog::addClient));
++  connect(ui->btnComputerSettings, &QPushButton::clicked, ui->computerSetupView, &ComputerSetupView::editSelected);
++  connect(ui->btnRemoveComputer, &QPushButton::clicked, ui->computerSetupView, &ComputerSetupView::removeSelected);
+   connect(ui->btnNewHotkey, &QPushButton::clicked, this, &ServerConfigDialog::addHotkey);
+   connect(ui->btnEditHotkey, &QPushButton::clicked, this, &ServerConfigDialog::editHotkey);
+   connect(ui->btnRemoveHotkey, &QPushButton::clicked, this, &ServerConfigDialog::removeHotkey);
+@@ -581,10 +585,12 @@ bool ServerConfigDialog::addComputer(const QString &clientName, bool doSilent)
+   if (ComputerSettingsDialog dlg(this, &newComputer, &model().m_computers);
+       doSilent || dlg.exec() == QDialog::Accepted) {
+     model().addComputer(newComputer);
++    ui->computerSetupView->center();
++    ui->computerSetupView->select(newComputer.name());
++    setButtonBoxEnabledButtons();
+     isAccepted = true;
+   }
+ 
+-  ui->lblNewComputer->setEnabled(!model().isFull());
+   return isAccepted;
+ }
+ 
+diff --git a/src/lib/gui/dialogs/ServerConfigDialog.h b/src/lib/gui/dialogs/ServerConfigDialog.h
+index 5e77d29db7..248fdd9774 100644
+--- a/src/lib/gui/dialogs/ServerConfigDialog.h
++++ b/src/lib/gui/dialogs/ServerConfigDialog.h
+@@ -35,7 +35,7 @@ public:
+   }
+ 
+ protected:
+-  void onComputerRemoved();
++  void updateSelectedComputer() const;
+   void addClient();
+   bool addComputer(const QString &clientName, bool doSilent);
+ 
+diff --git a/src/lib/gui/dialogs/ServerConfigDialog.ui b/src/lib/gui/dialogs/ServerConfigDialog.ui
+index 8ae844b099..ab222bd4d0 100644
+--- a/src/lib/gui/dialogs/ServerConfigDialog.ui
++++ b/src/lib/gui/dialogs/ServerConfigDialog.ui
+@@ -27,140 +27,125 @@
+        <string>Computers</string>
+       </attribute>
+       <layout class="QVBoxLayout">
++       <property name="spacing">
++        <number>10</number>
++       </property>
+        <property name="leftMargin">
+-        <number>6</number>
++        <number>14</number>
+        </property>
+        <property name="topMargin">
+-        <number>5</number>
++        <number>14</number>
+        </property>
+        <property name="rightMargin">
+-        <number>6</number>
++        <number>14</number>
+        </property>
+        <property name="bottomMargin">
+-        <number>5</number>
++        <number>14</number>
+        </property>
+        <item>
+-        <layout class="QHBoxLayout" name="layoutComputers">
+-         <property name="spacing">
+-          <number>6</number>
++        <widget class="QLabel" name="label_2">
++         <property name="text">
++          <string>Drag the screens to match how the computers stand on your desk.</string>
++         </property>
++         <property name="wordWrap">
++          <bool>true</bool>
++         </property>
++        </widget>
++       </item>
++       <item>
++        <widget class="ComputerSetupView" name="computerSetupView">
++         <property name="sizePolicy">
++          <sizepolicy hsizetype="MinimumExpanding" vsizetype="Expanding">
++           <horstretch>0</horstretch>
++           <verstretch>0</verstretch>
++          </sizepolicy>
++         </property>
++         <property name="acceptDrops">
++          <bool>true</bool>
++         </property>
++         <property name="autoFillBackground">
++          <bool>false</bool>
++         </property>
++        </widget>
++       </item>
++       <item>
++        <widget class="QLabel" name="lblSelected">
++         <property name="wordWrap">
++          <bool>true</bool>
+          </property>
++         <property name="textFormat">
++          <enum>Qt::TextFormat::PlainText</enum>
++         </property>
++        </widget>
++       </item>
++       <item>
++        <layout class="QHBoxLayout" name="layoutComputerButtons">
+          <item>
+-          <widget class="RemoveComputerWidget" name="lblRemoveComputer">
+-           <property name="acceptDrops">
+-            <bool>true</bool>
++          <widget class="QPushButton" name="btnAddComputer">
++           <property name="minimumSize">
++            <size>
++             <width>104</width>
++             <height>32</height>
++            </size>
+            </property>
+-           <property name="toolTip">
+-            <string>Drag a computer from the grid to the trashcan to remove it.</string>
++           <property name="text">
++            <string>&amp;Add computer</string>
+            </property>
+-           <property name="frameShape">
+-            <enum>QFrame::Shape::StyledPanel</enum>
++           <property name="icon">
++            <iconset theme="QIcon::ThemeIcon::ListAdd"/>
+            </property>
+-           <property name="frameShadow">
+-            <enum>QFrame::Shadow::Raised</enum>
++           <property name="autoDefault">
++            <bool>false</bool>
+            </property>
+           </widget>
+          </item>
+          <item>
+-          <spacer name="horizontalSpacer_21">
++          <spacer name="spacerComputerButtons">
+            <property name="orientation">
+             <enum>Qt::Orientation::Horizontal</enum>
+            </property>
+-           <property name="sizeHint" stdset="0">
+-            <size>
+-             <width>40</width>
+-             <height>20</height>
+-            </size>
+-           </property>
+           </spacer>
+          </item>
+          <item>
+-          <widget class="QLabel" name="label_2">
+-           <property name="sizePolicy">
+-            <sizepolicy hsizetype="Preferred" vsizetype="Preferred">
+-             <horstretch>1</horstretch>
+-             <verstretch>0</verstretch>
+-            </sizepolicy>
+-           </property>
+-           <property name="maximumSize">
++          <widget class="QPushButton" name="btnComputerSettings">
++           <property name="minimumSize">
+             <size>
+-             <width>310</width>
+-             <height>16777215</height>
++             <width>104</width>
++             <height>32</height>
+             </size>
+            </property>
+            <property name="text">
+-            <string>Configure the layout of your computer displays by dragging to where you want.</string>
+-           </property>
+-           <property name="alignment">
+-            <set>Qt::AlignmentFlag::AlignCenter</set>
++            <string>S&amp;ettings</string>
+            </property>
+-           <property name="wordWrap">
+-            <bool>true</bool>
++           <property name="icon">
++            <iconset theme="configure"/>
+            </property>
+-           <property name="indent">
+-            <number>-1</number>
++           <property name="autoDefault">
++            <bool>false</bool>
+            </property>
+           </widget>
+          </item>
+          <item>
+-          <spacer name="horizontalSpacer_22">
+-           <property name="orientation">
+-            <enum>Qt::Orientation::Horizontal</enum>
+-           </property>
+-           <property name="sizeHint" stdset="0">
++          <widget class="QPushButton" name="btnRemoveComputer">
++           <property name="minimumSize">
+             <size>
+-             <width>40</width>
+-             <height>20</height>
++             <width>104</width>
++             <height>32</height>
+             </size>
+            </property>
+-          </spacer>
+-         </item>
+-         <item>
+-          <widget class="NewComputerWidget" name="lblNewComputer">
+-           <property name="toolTip">
+-            <string>Drag to the grid to add a new computer.</string>
++           <property name="text">
++            <string>&amp;Remove</string>
+            </property>
+-           <property name="frameShape">
+-            <enum>QFrame::Shape::StyledPanel</enum>
++           <property name="icon">
++            <iconset theme="QIcon::ThemeIcon::ListRemove"/>
+            </property>
+-           <property name="frameShadow">
+-            <enum>QFrame::Shadow::Raised</enum>
++           <property name="autoDefault">
++            <bool>false</bool>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+-       <item>
+-        <spacer name="verticalSpacer">
+-         <property name="orientation">
+-          <enum>Qt::Orientation::Vertical</enum>
+-         </property>
+-         <property name="sizeType">
+-          <enum>QSizePolicy::Policy::Fixed</enum>
+-         </property>
+-         <property name="sizeHint" stdset="0">
+-          <size>
+-           <width>20</width>
+-           <height>10</height>
+-          </size>
+-         </property>
+-        </spacer>
+-       </item>
+-       <item>
+-        <widget class="ComputerSetupView" name="computerSetupView">
+-         <property name="sizePolicy">
+-          <sizepolicy hsizetype="MinimumExpanding" vsizetype="Expanding">
+-           <horstretch>0</horstretch>
+-           <verstretch>0</verstretch>
+-          </sizepolicy>
+-         </property>
+-         <property name="acceptDrops">
+-          <bool>true</bool>
+-         </property>
+-         <property name="autoFillBackground">
+-          <bool>false</bool>
+-         </property>
+-        </widget>
+-       </item>
+       </layout>
+      </widget>
+      <widget class="QWidget" name="tabHotkeys">
+@@ -886,23 +871,16 @@ Enabling this setting will disable the server config GUI.</string>
+  <customwidgets>
+   <customwidget>
+    <class>ComputerSetupView</class>
+-   <extends>QTableView</extends>
++   <extends>QWidget</extends>
+    <header>widgets/ComputerSetupView.h</header>
+    <container>1</container>
+   </customwidget>
+-  <customwidget>
+-   <class>RemoveComputerWidget</class>
+-   <extends>QLabel</extends>
+-   <header>widgets/RemoveComputerWidget.h</header>
+-  </customwidget>
+-  <customwidget>
+-   <class>NewComputerWidget</class>
+-   <extends>QLabel</extends>
+-   <header>widgets/NewComputerWidget.h</header>
+-  </customwidget>
+  </customwidgets>
+  <tabstops>
+   <tabstop>computerSetupView</tabstop>
++  <tabstop>btnAddComputer</tabstop>
++  <tabstop>btnComputerSettings</tabstop>
++  <tabstop>btnRemoveComputer</tabstop>
+   <tabstop>listHotkeys</tabstop>
+   <tabstop>btnNewHotkey</tabstop>
+   <tabstop>btnEditHotkey</tabstop>
+diff --git a/src/lib/gui/dialogs/SettingsDialog.cpp b/src/lib/gui/dialogs/SettingsDialog.cpp
+index aa6f9ef616..d6d091bf0c 100644
+--- a/src/lib/gui/dialogs/SettingsDialog.cpp
++++ b/src/lib/gui/dialogs/SettingsDialog.cpp
+@@ -190,9 +190,9 @@ void SettingsDialog::setLogToFile(bool logToFile)
+ void SettingsDialog::resetAllSettings()
+ {
+   auto result = QMessageBox::question(
+-      this, tr("%1 Clear Settings").arg(kAppName),
++      this, tr("%1 Clear Settings").arg(kDisplayName),
+       tr("<p>Are you sure you want to clear all settings and restart %1?</p> <p>This action cannot be undone.</p>")
+-          .arg(kAppName)
++          .arg(kDisplayName)
+   );
+   if (result == QMessageBox::Yes)
+     Q_EMIT requestRemoveAllSettings();
+diff --git a/src/lib/gui/widgets/ComputerSetupView.cpp b/src/lib/gui/widgets/ComputerSetupView.cpp
+index e4d4313a27..ac3ff81426 100644
+--- a/src/lib/gui/widgets/ComputerSetupView.cpp
++++ b/src/lib/gui/widgets/ComputerSetupView.cpp
+@@ -11,152 +11,438 @@
+ #include "ComputerSetupModel.h"
+ #include "dialogs/ComputerSettingsDialog.h"
+ 
+-#include <QDrag>
+-#include <QDragEnterEvent>
+-#include <QDragMoveEvent>
+-#include <QHeaderView>
+-#include <QMimeData>
++#include <QApplication>
++#include <QKeyEvent>
+ #include <QMouseEvent>
+-#include <QResizeEvent>
++#include <QPainter>
+ 
+-ComputerSetupView::ComputerSetupView(QWidget *parent) : QTableView(parent)
++#include <cmath>
++
++namespace {
++const QPoint kLeft{-1, 0};
++const QPoint kRight{1, 0};
++const QPoint kUp{0, -1};
++const QPoint kDown{0, 1};
++const QList<QPoint> kSides{kLeft, kRight, kUp, kDown};
++constexpr qreal kGap = 3;          // between screens that touch
++constexpr qreal kSwapWithin = 0.3; // of a screen: dropped this exactly on another, the two change places
++
++qreal distance(const QPointF &a, const QPointF &b)
+ {
+-  setDropIndicatorShown(true);
+-  setDragDropMode(DragDrop);
+-  setSelectionMode(SingleSelection);
++  return std::hypot(a.x() - b.x(), a.y() - b.y());
++}
+ 
+-  setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+-  setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
++QColor blend(const QColor &a, const QColor &b, qreal share)
++{
++  const auto mix = [share](qreal x, qreal y) { return float(x + (y - x) * share); };
++  return QColor::fromRgbF(mix(a.redF(), b.redF()), mix(a.greenF(), b.greenF()), mix(a.blueF(), b.blueF()));
++}
++} // namespace
+ 
+-  setIconSize(QSize(96, 96));
+-  horizontalHeader()->hide();
+-  verticalHeader()->hide();
++ComputerSetupView::ComputerSetupView(QWidget *parent) : QWidget(parent)
++{
++  setFocusPolicy(Qt::StrongFocus);
++  setMinimumHeight(280);
++  setAccessibleName(tr("Arrangement of the computers"));
+ }
+ 
+-void ComputerSetupView::setModel(QAbstractItemModel *model)
++QSize ComputerSetupView::sizeHint() const
+ {
+-  QTableView::setModel(model);
+-  setTableSize();
++  return {700, 360};
+ }
+ 
+-ComputerSetupModel *ComputerSetupView::model() const
++void ComputerSetupView::setModel(ComputerSetupModel *model)
+ {
+-  return qobject_cast<ComputerSetupModel *>(QTableView::model());
++  if (m_model)
++    disconnect(m_model, nullptr, this, nullptr);
++  m_model = model;
++  connect(m_model, &ComputerSetupModel::computersChanged, this, &ComputerSetupView::updateView);
++  m_pressed = m_dragging = false;
++  m_selected = kNone;
++  for (const auto &cell : cells())
++    if (m_selected == kNone || !m_model->computer(cell.x(), cell.y()).isServer())
++      m_selected = cell; // another computer rather than this one: it's the one to move
++  updateView();
+ }
+ 
+-void ComputerSetupView::showComputerConfig(int col, int row)
++bool ComputerSetupView::inGrid(const Cell &cell) const
+ {
+-  ComputerSettingsDialog dlg(this, &model()->computer(col, row), &model()->m_computers);
+-  dlg.exec();
+-  Q_EMIT model()->computersChanged();
++  return cell.x() >= 0 && cell.y() >= 0 && cell.x() < m_model->columnCount() && cell.y() < m_model->rowCount();
+ }
+ 
+-void ComputerSetupView::setTableSize()
++bool ComputerSetupView::isFree(const Cell &cell) const
+ {
+-  for (int i = 0; i < model()->columnCount(); i++)
+-    setColumnWidth(i, width() / model()->columnCount());
++  return !inGrid(cell) || m_model->computer(cell.x(), cell.y()).isNull();
++}
+ 
+-  for (int i = 0; i < model()->rowCount(); i++)
+-    setRowHeight(i, height() / model()->rowCount());
++QList<ComputerSetupView::Cell> ComputerSetupView::cells() const
++{
++  QList<Cell> list;
++  for (int row = 0; m_model && row < m_model->rowCount(); ++row)
++    for (int column = 0; column < m_model->columnCount(); ++column)
++      if (!m_model->computer(column, row).isNull())
++        list << Cell(column, row);
++  return list;
+ }
+ 
+-void ComputerSetupView::resizeEvent(QResizeEvent *event)
++QString ComputerSetupView::selected() const
+ {
+-  setTableSize();
+-  event->ignore();
++  return isFree(m_selected) ? QString() : m_model->computer(m_selected.x(), m_selected.y()).name();
+ }
+ 
+-void ComputerSetupView::mouseDoubleClickEvent(QMouseEvent *event)
++bool ComputerSetupView::selectedIsServer() const
+ {
+-  if (event->buttons() & Qt::LeftButton) {
+-    int col = columnAt(event->pos().x());
+-    int row = rowAt(event->pos().y());
++  return !isFree(m_selected) && m_model->computer(m_selected.x(), m_selected.y()).isServer();
++}
+ 
+-    if (!model()->computer(col, row).isNull()) {
+-      showComputerConfig(col, row);
++void ComputerSetupView::select(const QString &name)
++{
++  for (const auto &cell : cells())
++    if (m_model->computer(cell.x(), cell.y()).name() == name)
++      m_selected = cell;
++  updateView();
++}
++
++QString ComputerSetupView::describe(bool *problem) const
++{
++  *problem = false;
++  const auto all = cells();
++  const auto nameAt = [this](const Cell &cell) { return m_model->computer(cell.x(), cell.y()).name(); };
++
++  // The pointer walks from screen to screen, starting at this computer: whoever it can't get to is cut off.
++  QList<Cell> reached;
++  for (const auto &cell : all)
++    if (m_model->computer(cell.x(), cell.y()).isServer())
++      reached << cell;
++  for (qsizetype i = 0; i < reached.size(); ++i)
++    for (const auto &side : kSides)
++      if (const auto next = reached.at(i) + side; !isFree(next) && !reached.contains(next))
++        reached << next;
++  for (const auto &cell : all) {
++    if (!reached.isEmpty() && !reached.contains(cell)) {
++      *problem = true;
++      return tr("%1 doesn't touch the other screens, so the pointer can't get there.").arg(nameAt(cell));
+     }
+-  } else
+-    event->ignore();
+-}
+-
+-void ComputerSetupView::dragEnterEvent(QDragEnterEvent *event)
+-{
+-  // we accept anything that enters us by a drag as long as the
+-  // mime type is okay. anything else is dealt with in dragMoveEvent()
+-  if (event->mimeData()->hasFormat(ComputerSetupModel::mimeType()))
+-    event->accept();
+-  else
+-    event->ignore();
+-}
+-
+-void ComputerSetupView::dragMoveEvent(QDragMoveEvent *event)
+-{
+-  if (event->mimeData()->hasFormat(ComputerSetupModel::mimeType())) {
+-    // where does the event come from? myself or someone else?
+-    if (event->source() == this) {
+-      // myself is ok, but then it must be a move action, never a copy
+-      event->setDropAction(Qt::MoveAction);
+-      event->accept();
+-    } else {
+-      const auto &point = event->position().toPoint();
+-      int col = columnAt(point.x());
+-      int row = rowAt(point.y());
+-
+-      // a drop from outside is not allowed if there's a computer already there.
+-      if (!model()->computer(col, row).isNull())
+-        event->ignore();
+-      else {
+-        event->acceptProposedAction();
+-      }
++  }
++
++  if (isFree(m_selected))
++    return tr("Drag the screens to match how the computers stand on your desk.");
++  if (selectedIsServer())
++    return all.size() < 2 ? tr("This computer. Add the other one to share the mouse and keyboard with it.")
++                          : tr("This computer: its mouse and keyboard are the ones shared.");
++  // Prefer the side that touches this computer over one that touches another.
++  Cell side = kNone;
++  for (const auto &candidate : kSides)
++    if (const auto next = m_selected - candidate;
++        !isFree(next) && (side == kNone || m_model->computer(next.x(), next.y()).isServer()))
++      side = candidate;
++  if (side == kNone)
++    return {};
++  const auto from = nameAt(m_selected - side);
++  if (side == kLeft)
++    return tr("Move the pointer over the left edge of %1 to get here.").arg(from);
++  if (side == kRight)
++    return tr("Move the pointer over the right edge of %1 to get here.").arg(from);
++  if (side == kUp)
++    return tr("Move the pointer over the top edge of %1 to get here.").arg(from);
++  return tr("Move the pointer over the bottom edge of %1 to get here.").arg(from);
++}
++
++void ComputerSetupView::editSelected()
++{
++  if (isFree(m_selected))
++    return;
++  ComputerSettingsDialog dlg(this, &m_model->computer(m_selected.x(), m_selected.y()), &m_model->m_computers);
++  dlg.exec();
++  Q_EMIT m_model->computersChanged();
++}
++
++void ComputerSetupView::removeSelected()
++{
++  if (isFree(m_selected) || selectedIsServer())
++    return;
++  m_model->computer(m_selected.x(), m_selected.y()) = Computer();
++  m_selected = kNone;
++  Q_EMIT m_model->computersChanged();
++}
++
++void ComputerSetupView::center()
++{
++  const auto all = cells();
++  if (all.isEmpty())
++    return;
++  QRect box(all.first(), QSize(1, 1));
++  for (const auto &cell : all)
++    box |= QRect(cell, QSize(1, 1));
++  const Cell shift((m_model->columnCount() - box.width()) / 2 - box.x(), (m_model->rowCount() - box.height()) / 2 - box.y());
++  if (shift == Cell(0, 0))
++    return;
++  QList<std::pair<Cell, Computer>> moved;
++  for (const auto &cell : all)
++    moved.append({cell + shift, std::exchange(m_model->computer(cell.x(), cell.y()), Computer())});
++  for (const auto &[cell, computer] : std::as_const(moved))
++    m_model->computer(cell.x(), cell.y()) = computer;
++  if (m_selected != kNone)
++    m_selected += shift;
++}
++
++// Whether the arrangement would still fit the grid, wherever in it that puts everyone.
++bool ComputerSetupView::fits(const Cell &moved, const Cell &spot) const
++{
++  QRect box(spot, QSize(1, 1));
++  for (const auto &cell : cells())
++    if (cell != moved)
++      box |= QRect(cell, QSize(1, 1));
++  return box.width() <= m_model->columnCount() && box.height() <= m_model->rowCount();
++}
++
++// Where a computer may go: next to another one, or back where it was.
++QList<ComputerSetupView::Cell> ComputerSetupView::spotsFor(const Cell &moved) const
++{
++  QList<Cell> spots{moved};
++  for (const auto &cell : cells())
++    for (const auto &side : kSides)
++      if (const auto spot = cell + side; cell != moved && isFree(spot) && !spots.contains(spot) && fits(moved, spot))
++        spots << spot;
++  return spots;
++}
++
++ComputerSetupView::Cell ComputerSetupView::nearestSpot(const QPointF &cell, const Cell &moved) const
++{
++  for (const auto &other : cells())
++    if (other != moved && distance(cell, other) < kSwapWithin)
++      return other;
++  auto best = moved;
++  for (const auto &spot : spotsFor(moved))
++    if (distance(cell, spot) < distance(cell, best))
++      best = spot;
++  return best;
++}
++
++void ComputerSetupView::move(const Cell &from, const Cell &to)
++{
++  if (from == to || isFree(from))
++    return;
++  // Off the grid is fine: everyone shifts so that it fits (fits() made sure it does).
++  const auto all = cells();
++  QList<std::pair<Cell, Computer>> moved;
++  QRect box(to, QSize(1, 1));
++  for (const auto &cell : all) {
++    const auto target = cell == from ? to : cell == to ? from : cell;
++    box |= QRect(target, QSize(1, 1));
++    moved.append({target, std::exchange(m_model->computer(cell.x(), cell.y()), Computer())});
++  }
++  const Cell shift(
++      qMax(0, -box.left()) - qMax(0, box.right() - m_model->columnCount() + 1),
++      qMax(0, -box.top()) - qMax(0, box.bottom() - m_model->rowCount() + 1)
++  );
++  for (const auto &[cell, computer] : std::as_const(moved))
++    m_model->computer(cell.x() + shift.x(), cell.y() + shift.y()) = computer;
++  m_selected = to + shift;
++  center();
++  Q_EMIT m_model->computersChanged();
++}
++
++// Shift and an arrow: to the nearest place in that direction, jumping over the neighbour if need be.
++void ComputerSetupView::moveByKey(const Cell &direction)
++{
++  auto best = m_selected;
++  qreal bestScore = 1e9;
++  for (const auto &spot : spotsFor(m_selected)) {
++    const auto step = spot - m_selected;
++    const int along = QPoint::dotProduct(step, direction);
++    const int aside = qAbs(step.x() * direction.y()) + qAbs(step.y() * direction.x());
++    if (along > 0 && along + 0.6 * aside < bestScore) {
++      best = spot;
++      bestScore = along + 0.6 * aside;
+     }
+-  } else
+-    event->ignore();
++  }
++  move(m_selected, best);
++}
++
++void ComputerSetupView::updateView()
++{
++  if (!m_dragging) {
++    const auto all = cells();
++    QRect box = all.isEmpty() ? QRect(0, 0, 1, 1) : QRect(all.first(), QSize(1, 1));
++    for (const auto &cell : all)
++      box |= QRect(cell, QSize(1, 1));
++    // All computers get the shape of this one's screen: the others' sizes aren't known here.
++    const auto screen = this->screen()->size();
++    const qreal ratio = qBound(0.4, qreal(screen.width()) / qMax(1, screen.height()), 3.6);
++    m_cellHeight = qMin(150.0, qMin(height() / (box.height() + 1.2), width() / ratio / (box.width() + 1.2)));
++    m_cellWidth = m_cellHeight * ratio;
++    m_origin = QPointF(width() / 2.0, height() / 2.0) -
++               QPointF((box.x() + box.width() / 2.0) * m_cellWidth, (box.y() + box.height() / 2.0) * m_cellHeight);
++  }
++  update();
++  Q_EMIT selectionChanged();
++}
++
++QRectF ComputerSetupView::rectOf(const QPointF &cell) const
++{
++  return QRectF(m_origin.x() + cell.x() * m_cellWidth, m_origin.y() + cell.y() * m_cellHeight, m_cellWidth, m_cellHeight)
++      .adjusted(kGap / 2, kGap / 2, -kGap / 2, -kGap / 2);
+ }
+ 
+-// this is reimplemented from QAbstractItemView::startDrag()
+-void ComputerSetupView::startDrag(Qt::DropActions)
++ComputerSetupView::Cell ComputerSetupView::cellAt(const QPointF &pos) const
+ {
+-  QModelIndexList indexes = selectedIndexes();
++  for (const auto &cell : cells())
++    if (rectOf(cell).contains(pos))
++      return cell;
++  return kNone;
++}
+ 
+-  if (indexes.count() != 1)
++void ComputerSetupView::paintEvent(QPaintEvent *)
++{
++  QPainter p(this);
++  p.setRenderHint(QPainter::Antialiasing);
++  const auto pal = palette();
++  const auto accent = pal.color(QPalette::Highlight);
++  const auto text = pal.color(QPalette::WindowText);
++  const auto window = pal.color(QPalette::Window);
++  p.setPen(QPen(hasFocus() ? accent : blend(window, text, 0.14), 1));
++  p.setBrush(blend(window, text, 0.04));
++  p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
++  if (!m_model)
+     return;
+ 
+-  QMimeData *pData = model()->mimeData(indexes);
+-  if (pData == nullptr)
++  const auto drawScreen = [&](const QRectF &r, const Computer &computer, bool chosen, bool lifted) {
++    p.setPen(QPen(chosen ? accent : blend(window, text, 0.3), chosen ? 2.5 : 1));
++    auto fill = chosen ? blend(blend(window, text, 0.1), accent, 0.4) : blend(window, text, 0.16);
++    if (lifted)
++      fill.setAlpha(225);
++    p.setBrush(fill);
++    p.drawRoundedRect(r, 8, 8);
++    auto font = this->font();
++    font.setWeight(QFont::DemiBold);
++    p.setFont(font);
++    p.setPen(text);
++    const auto label = r.adjusted(10, 6, -10, -6);
++    const auto name = p.fontMetrics().elidedText(computer.name(), Qt::ElideMiddle, int(label.width()));
++    if (!computer.isServer()) {
++      p.drawText(label, Qt::AlignCenter, name);
++      return;
++    }
++    const qreal line = p.fontMetrics().height();
++    p.drawText(QRectF(label.left(), r.center().y() - line, label.width(), line), Qt::AlignCenter, name);
++    p.setFont(this->font());
++    p.setPen(blend(window, text, 0.7));
++    p.drawText(
++        QRectF(label.left(), r.center().y() + 2, label.width(), line), Qt::AlignCenter,
++        p.fontMetrics().elidedText(tr("This computer"), Qt::ElideRight, int(label.width()))
++    );
++  };
++
++  for (const auto &cell : cells())
++    if (!m_dragging || cell != m_selected)
++      drawScreen(rectOf(cell), m_model->computer(cell.x(), cell.y()), cell == m_selected, false);
++  if (!m_dragging)
++    return;
++  auto ghost = accent;
++  ghost.setAlpha(50);
++  p.setBrush(ghost);
++  p.setPen(QPen(accent, 1.5, Qt::DashLine));
++  p.drawRoundedRect(rectOf(m_spot), 8, 8);
++  drawScreen(rectOf(m_dragCell), m_model->computer(m_selected.x(), m_selected.y()), true, true);
++}
++
++void ComputerSetupView::resizeEvent(QResizeEvent *event)
++{
++  QWidget::resizeEvent(event);
++  updateView();
++}
++
++void ComputerSetupView::mousePressEvent(QMouseEvent *event)
++{
++  if (event->button() != Qt::LeftButton)
+     return;
++  m_selected = cellAt(event->position());
++  m_pressed = m_selected != kNone;
++  m_pressPos = event->position();
++  updateView();
++}
+ 
+-  const QPixmap &pixmap = model()->computer(indexes[0]).pixmap();
+-  auto *pDrag = new QDrag(this);
+-  pDrag->setPixmap(pixmap);
+-  pDrag->setMimeData(pData);
+-  pDrag->setHotSpot(QPoint(iconSize().width() / 2, iconSize().height() / 2));
++void ComputerSetupView::mouseMoveEvent(QMouseEvent *event)
++{
++  if (!m_pressed) {
++    return;
++  }
++  const auto delta = event->position() - m_pressPos;
++  if (!m_dragging && delta.manhattanLength() < QApplication::startDragDistance())
++    return;
++  m_dragging = true;
++  setCursor(Qt::ClosedHandCursor);
++  // Kept inside the canvas, so a screen can't get lost.
++  auto spot = rectOf(m_selected).translated(delta);
++  spot.moveLeft(qBound(0.0, spot.left(), qMax(0.0, width() - spot.width())));
++  spot.moveTop(qBound(0.0, spot.top(), qMax(0.0, height() - spot.height())));
++  m_dragCell = QPointF(
++      (spot.left() - kGap / 2 - m_origin.x()) / m_cellWidth, (spot.top() - kGap / 2 - m_origin.y()) / m_cellHeight
++  );
++  m_spot = nearestSpot(m_dragCell, m_selected);
++  update();
++}
+ 
+-  if (pDrag->exec(Qt::MoveAction, Qt::MoveAction) == Qt::MoveAction) {
+-    selectionModel()->clear();
++void ComputerSetupView::mouseReleaseEvent(QMouseEvent *event)
++{
++  if (event->button() != Qt::LeftButton)
++    return;
++  const bool dropped = m_dragging;
++  m_pressed = m_dragging = false;
++  unsetCursor();
++  if (dropped)
++    move(m_selected, m_spot);
++  updateView();
++}
+ 
+-    // make sure to only delete the drag source if computerss weren't swapped
+-    // see ComputerSetupModel::dropMimeData
+-    if (!model()->computer(indexes[0]).swapped())
+-      model()->computer(indexes[0]) = Computer();
+-    else
+-      model()->computer(indexes[0]).setSwapped(false);
++void ComputerSetupView::mouseDoubleClickEvent(QMouseEvent *event)
++{
++  if (event->button() == Qt::LeftButton && cellAt(event->position()) != kNone)
++    editSelected(); // the first click has chosen it
++}
+ 
+-    Q_EMIT model()->computersChanged();
++void ComputerSetupView::keyPressEvent(QKeyEvent *event)
++{
++  static const QHash<int, Cell> arrows{
++      {Qt::Key_Left, kLeft}, {Qt::Key_Right, kRight}, {Qt::Key_Up, kUp}, {Qt::Key_Down, kDown}
++  };
++  if (m_dragging) {
++    if (event->key() == Qt::Key_Escape) { // put it back
++      m_pressed = m_dragging = false;
++      unsetCursor();
++      updateView();
++    }
++    return;
++  }
++  if (const auto arrow = arrows.constFind(event->key()); arrow != arrows.constEnd()) {
++    const auto all = cells();
++    if (isFree(m_selected)) {
++      m_selected = all.isEmpty() ? kNone : all.first();
++      updateView();
++    } else if (event->modifiers() & Qt::ShiftModifier) {
++      moveByKey(*arrow);
++    } else if (!isFree(m_selected + *arrow)) {
++      m_selected += *arrow;
++      updateView();
++    }
++  } else if (event->key() == Qt::Key_Delete) {
++    removeSelected();
++  } else if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter || event->key() == Qt::Key_Space) {
++    editSelected();
++  } else {
++    QWidget::keyPressEvent(event);
+   }
+ }
+ 
+-void ComputerSetupView::initViewItemOption(QStyleOptionViewItem *option) const
++void ComputerSetupView::focusInEvent(QFocusEvent *event)
+ {
+-  // HACK make a basic widget and init from it
+-  auto w = new QWidget();
+-  option->initFrom(w);
+-  w->deleteLater();
+-  delete w;
++  QWidget::focusInEvent(event);
++  update();
++}
+ 
+-  option->decorationSize = QSize(96, 96);
+-  option->showDecorationSelected = true;
+-  option->decorationPosition = QStyleOptionViewItem::Top;
+-  option->decorationAlignment = Qt::AlignHCenter | Qt::AlignVCenter;
+-  option->displayAlignment = Qt::AlignTop | Qt::AlignHCenter;
+-  option->textElideMode = Qt::ElideMiddle;
++void ComputerSetupView::focusOutEvent(QFocusEvent *event)
++{
++  QWidget::focusOutEvent(event);
++  update();
+ }
+diff --git a/src/lib/gui/widgets/ComputerSetupView.h b/src/lib/gui/widgets/ComputerSetupView.h
+index 939c7e536e..484e7121ab 100644
+--- a/src/lib/gui/widgets/ComputerSetupView.h
++++ b/src/lib/gui/widgets/ComputerSetupView.h
+@@ -7,37 +7,76 @@
+ 
+ #pragma once
+ 
+-#include <QFlags>
+-#include <QTableView>
++#include <QPoint>
++#include <QPointF>
++#include <QWidget>
+ 
+-class QWidget;
+-class QMouseEvent;
+-class QResizeEvent;
+-class QDragEnterEvent;
+ class ComputerSetupModel;
+ 
+-class ComputerSetupView : public QTableView
++/**
++ * @brief The computers as screens that are dragged around and snap to each other's edges.
++ * Each one sits in a cell of the model's grid; neighbours in the grid touch here.
++ */
++class ComputerSetupView : public QWidget
+ {
+   Q_OBJECT
+ 
+ public:
+   explicit ComputerSetupView(QWidget *parent);
+-  void setModel(QAbstractItemModel *model) override;
+-  ComputerSetupModel *model() const;
++  void setModel(ComputerSetupModel *model);
++  ComputerSetupModel *model() const
++  {
++    return m_model;
++  }
++  /// The chosen computer's name, empty when none is.
++  QString selected() const;
++  bool selectedIsServer() const;
++  /// Where the chosen computer is and how the pointer gets there; or which one can't be reached.
++  QString describe(bool *problem) const;
++  void select(const QString &name);
++  void editSelected();
++  void removeSelected();
++  /// Puts the arrangement in the middle of the grid, so there is room on every side.
++  void center();
++  QSize sizeHint() const override;
+ 
+-private:
+-  void showComputerConfig(int col, int row);
++Q_SIGNALS:
++  void selectionChanged();
+ 
+ protected:
+-  void mouseDoubleClickEvent(QMouseEvent *) override;
+-  void setTableSize();
+-  void resizeEvent(QResizeEvent *) override;
+-  void dragEnterEvent(QDragEnterEvent *event) override;
+-  void dragMoveEvent(QDragMoveEvent *event) override;
+-  void startDrag(Qt::DropActions supportedActions) override;
+-  void initViewItemOption(QStyleOptionViewItem *option) const override;
+-  void scrollTo(const QModelIndex &, ScrollHint) override
+-  {
+-    // do nothing
+-  }
++  void paintEvent(QPaintEvent *event) override;
++  void resizeEvent(QResizeEvent *event) override;
++  void mousePressEvent(QMouseEvent *event) override;
++  void mouseMoveEvent(QMouseEvent *event) override;
++  void mouseReleaseEvent(QMouseEvent *event) override;
++  void mouseDoubleClickEvent(QMouseEvent *event) override;
++  void keyPressEvent(QKeyEvent *event) override;
++  void focusInEvent(QFocusEvent *event) override;
++  void focusOutEvent(QFocusEvent *event) override;
++
++private:
++  using Cell = QPoint; // column, row
++  bool inGrid(const Cell &cell) const;
++  bool isFree(const Cell &cell) const;
++  QList<Cell> cells() const;
++  QRectF rectOf(const QPointF &cell) const;
++  Cell cellAt(const QPointF &pos) const;
++  QList<Cell> spotsFor(const Cell &moved) const;
++  Cell nearestSpot(const QPointF &cell, const Cell &moved) const;
++  bool fits(const Cell &moved, const Cell &spot) const;
++  void move(const Cell &from, const Cell &to);
++  void moveByKey(const Cell &direction);
++  void updateView();
++
++  static constexpr Cell kNone{-1000, -1000};
++  ComputerSetupModel *m_model = nullptr;
++  Cell m_selected = kNone;
++  bool m_pressed = false;
++  bool m_dragging = false;
++  QPointF m_pressPos;
++  QPointF m_dragCell; // where the dragged screen is, in cells
++  Cell m_spot = kNone; // where it would land
++  qreal m_cellWidth = 1; // the view: fixed while dragging
++  qreal m_cellHeight = 1;
++  QPointF m_origin;
+ };
+diff --git a/src/lib/gui/widgets/HomePage.cpp b/src/lib/gui/widgets/HomePage.cpp
+new file mode 100644
+index 0000000000..b57a3ee389
+--- /dev/null
++++ b/src/lib/gui/widgets/HomePage.cpp
+@@ -0,0 +1,1394 @@
++/*
++ * Deskflow -- mouse and keyboard sharing utility
++ * Local addition: the page that fills the main window. Mouse and keyboard sharing on top, a dark tile per
++ * feature under it, the chosen one's settings on the right, all drawn in the
++ * colours of the laptop's keyboard (the helpers pass them on), or the desktop's accent.
++ * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
++ */
++
++#include "HomePage.h"
++
++#include "StatusBar.h"
++#include "common/Constants.h"
++
++#include <QAbstractButton>
++#include <QApplication>
++#include <QBuffer>
++#include <QComboBox>
++#include <QFrame>
++#include <QGraphicsDropShadowEffect>
++#include <QGraphicsOpacityEffect>
++#include <QGridLayout>
++#include <QHBoxLayout>
++#include <QImageReader>
++#include <QKeyEvent>
++#include <QLabel>
++#include <QPainter>
++#include <QPainterPath>
++#include <QPushButton>
++#include <QResizeEvent>
++#include <QScrollArea>
++#include <QSignalBlocker>
++#include <QVBoxLayout>
++#include <QWheelEvent>
++
++#include <functional>
++
++namespace {
++
++QColor rgb(QRgb value)
++{
++  return QColor::fromRgb(value);
++}
++
++const auto kSharingIcon = QStringLiteral(
++    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M3 1a2 2 0 0 0-2 2v5a2 2 0 0 0 2 2h4V8H3V3h10v2h2V3a2 2 0 "
++    "0 0-2-2zM9 6v9l2-2 1.5 3 1.5-.8L12.600 12.500H15z'/></svg>"
++);
++const auto kMenuIcon = QStringLiteral(
++    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M2 3h12v2H2zM2 7h12v2H2zM2 11h12v2H2z'/></svg>"
++);
++
++// The window's colours: its own dark ones, or the desktop look's while that part is on (see tonesOf).
++struct Tones
++{
++  QRgb background = 0x0c0c10, text = 0xffffff, dim = 0xa0a0ac, caption = 0x8a8a96, offFill = 0x2a2a33,
++       offBorder = 0x3a3a46, soft = 0xbbbbc4, knobOff = 0x77777f, onAccent = 0xffffff, tileTop = 0x1d1d25,
++       tileBottom = 0x121217, tileLine = 0x262630, chipLine = 0x33333d, field = 0x15151b, fieldText = 0xe6e6e6,
++       buttonText = 0xdddde4, separator = 0x22222a, drawerLine = 0x2c2c36, iconOff = 0x66666e;
++  QColor drawer = QColor(20, 20, 26, 235);
++  bool operator==(const Tones &) const = default;
++};
++Tones g_tones;
++const QRgb &kBackground = g_tones.background;
++const QRgb &kText = g_tones.text;
++const QRgb &kDim = g_tones.dim;
++const QRgb &kCaption = g_tones.caption;
++const QRgb &kOffFill = g_tones.offFill;
++const QRgb &kOffBorder = g_tones.offBorder;
++const QRgb kGreen = 0x4fd17a;
++const QRgb kGrey = 0x77767b;
++const QRgb kAmber = 0xf5c211;
++
++// Toward the text colour: lighter on dark looks, darker on the light one.
++QColor towardText(const QColor &c, qreal share)
++{
++  const auto t = QColor::fromRgb(g_tones.text);
++  return QColor::fromRgbF(
++      c.redF() + (t.redF() - c.redF()) * share, c.greenF() + (t.greenF() - c.greenF()) * share,
++      c.blueF() + (t.blueF() - c.blueF()) * share
++  );
++}
++
++QRgb mixRgb(QRgb a, QRgb b, qreal share)
++{
++  const auto at = [share](int x, int y) { return qRound(x + (y - x) * share); };
++  return qRgb(at(qRed(a), qRed(b)), at(qGreen(a), qGreen(b)), at(qBlue(a), qBlue(b))) & 0xffffff;
++}
++
++// The desktop look's colours (from the helpers' status file): anything missing or unreadable keeps its own.
++Tones tonesOf(const QJsonObject &look)
++{
++  Tones t;
++  const auto get = [&look](const char *key, QRgb fallback) {
++    const QColor c(look.value(QLatin1String(key)).toString());
++    return c.isValid() ? c.rgb() & 0xffffff : fallback;
++  };
++  t.background = get("bg", t.background);
++  t.text = get("text", t.text);
++  t.dim = get("dim", t.dim);
++  const auto surface = get("surface", t.tileTop);
++  const auto line = get("line", t.offBorder);
++  t.caption = mixRgb(t.dim, t.background, 0.2);
++  t.offFill = get("raised", t.offFill);
++  t.offBorder = t.tileLine = t.chipLine = t.separator = t.drawerLine = line;
++  t.soft = mixRgb(t.text, t.dim, 0.5);
++  t.knobOff = look.value(QStringLiteral("dark")).toBool(true) ? mixRgb(t.dim, t.background, 0.15) : 0xffffff;
++  t.onAccent = get("onAccent", t.onAccent);
++  t.tileTop = t.field = surface;
++  t.tileBottom = mixRgb(surface, t.background, 0.5);
++  t.fieldText = t.buttonText = t.text;
++  t.iconOff = t.dim;
++  t.drawer = QColor::fromRgb(surface);
++  t.drawer.setAlpha(235);
++  return t;
++}
++
++QPalette toned(QPalette pal)
++{
++  pal.setColor(QPalette::Window, QColor::fromRgb(g_tones.background));
++  pal.setColor(QPalette::WindowText, QColor::fromRgb(g_tones.text));
++  pal.setColor(QPalette::Base, QColor::fromRgb(g_tones.offFill)); // unticked boxes in dialogs must stand out
++  pal.setColor(QPalette::AlternateBase, QColor::fromRgb(g_tones.tileTop));
++  pal.setColor(QPalette::Text, QColor::fromRgb(g_tones.fieldText));
++  pal.setColor(QPalette::Button, QColor::fromRgb(g_tones.tileTop));
++  pal.setColor(QPalette::ButtonText, QColor::fromRgb(g_tones.text));
++  pal.setColor(QPalette::ToolTipBase, QColor::fromRgb(g_tones.field));
++  pal.setColor(QPalette::ToolTipText, QColor::fromRgb(g_tones.fieldText));
++  pal.setColor(QPalette::PlaceholderText, QColor::fromRgb(g_tones.caption));
++  pal.setColor(QPalette::HighlightedText, QColor::fromRgb(g_tones.onAccent));
++  for (const auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText})
++    pal.setColor(QPalette::Disabled, role, QColor::fromRgb(g_tones.iconOff));
++  return pal;
++}
++
++QColor withAlpha(QColor c, int alpha)
++{
++  c.setAlpha(alpha);
++  return c;
++}
++
++QString cssRgba(const QColor &c, qreal alpha)
++{
++  return QStringLiteral("rgba(%1,%2,%3,%4)").arg(c.red()).arg(c.green()).arg(c.blue()).arg(alpha);
++}
++
++// A symbolic icon in one colour. The helpers send the SVG itself: this app's sandbox has other icons.
++QPixmap tinted(const QString &svg, int size, const QColor &color, qreal dpr)
++{
++  if (svg.isEmpty())
++    return {};
++  QByteArray data = svg.toUtf8();
++  QBuffer buffer(&data);
++  QImageReader reader(&buffer, "svg");
++  const int pixels = qRound(size * dpr);
++  reader.setScaledSize(QSize(pixels, pixels));
++  QImage image = reader.read();
++  if (image.isNull())
++    return {};
++  image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
++  QPainter painter(&image);
++  painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
++  painter.fillRect(image.rect(), color);
++  painter.end();
++  image.setDevicePixelRatio(dpr);
++  return QPixmap::fromImage(image);
++}
++
++void setIcon(QLabel *label, const QString &svg, int size, const QColor &color)
++{
++  label->setFixedSize(size, size);
++  label->setPixmap(tinted(svg, size, color, label->devicePixelRatioF()));
++}
++
++QFont styled(const QFont &base, int pixels, int weight, qreal spacing = 0)
++{
++  QFont font(base);
++  font.setPixelSize(pixels);
++  font.setWeight(QFont::Weight(weight));
++  if (spacing != 0)
++    font.setLetterSpacing(QFont::AbsoluteSpacing, spacing);
++  return font;
++}
++
++void setColor(QLabel *label, const QColor &color)
++{
++  // A style sheet, not the palette: the window's own style sheet puts saved palettes back each time it is set.
++  label->setProperty("textColor", color);
++  label->setStyleSheet(QStringLiteral("color: %1;").arg(color.name()));
++}
++
++QLabel *makeLabel(const QString &text, const QFont &font, QRgb color, QWidget *parent, bool wrap = false)
++{
++  auto label = new QLabel(text, parent);
++  label->setFont(font);
++  setColor(label, rgb(color));
++  label->setWordWrap(wrap);
++  return label;
++}
++
++void setDot(QLabel *dot, QRgb color)
++{
++  dot->setFixedSize(8, 8);
++  dot->setStyleSheet(QStringLiteral("background: %1; border-radius: 4px;").arg(rgb(color).name()));
++}
++
++// A picker that the mouse wheel only changes once it has been clicked. Otherwise scrolling the
++// window would change whichever picker passes under the pointer; the wheel scrolls the window.
++class PickerBox : public QComboBox
++{
++public:
++  explicit PickerBox(QWidget *parent) : QComboBox(parent)
++  {
++    setFocusPolicy(Qt::StrongFocus);
++  }
++
++protected:
++  void wheelEvent(QWheelEvent *event) override
++  {
++    if (!hasFocus()) {
++      event->ignore(); // goes on to the scroll area
++      return;
++    }
++    QComboBox::wheelEvent(event);
++  }
++  void paintEvent(QPaintEvent *event) override
++  {
++    QComboBox::paintEvent(event);
++    QPainter p(this); // the style sheet hides the style's arrow: draw a chevron instead
++    p.setRenderHint(QPainter::Antialiasing);
++    QPen pen(rgb(g_tones.soft), 1.6);
++    pen.setCapStyle(Qt::RoundCap);
++    pen.setJoinStyle(Qt::RoundJoin);
++    p.setPen(pen);
++    const QPointF c(width() - 16, height() / 2.0);
++    p.drawPolyline(QList<QPointF>{c + QPointF(-4, -2), c + QPointF(0, 2), c + QPointF(4, -2)});
++  }
++};
++
++class ColorButton : public QAbstractButton
++{
++public:
++  explicit ColorButton(QWidget *parent) : QAbstractButton(parent)
++  {
++    setCheckable(true);
++    setFocusPolicy(Qt::StrongFocus);
++    setCursor(Qt::PointingHandCursor);
++  }
++  void setColor(const QColor &color)
++  {
++    m_color = color;
++    update();
++  }
++
++protected:
++  QColor m_color = rgb(0xb34cb3);
++};
++
++// An on/off switch: a square knob that slides into the colour when on.
++class Toggle : public ColorButton
++{
++public:
++  explicit Toggle(QWidget *parent) : ColorButton(parent)
++  {
++    setFixedSize(46, 22);
++  }
++
++protected:
++  void paintEvent(QPaintEvent *) override
++  {
++    QPainter p(this);
++    p.setRenderHint(QPainter::Antialiasing);
++    if (!isEnabled())
++      p.setOpacity(0.4);
++    const bool on = isChecked();
++    const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
++    QColor border = on ? towardText(m_color, 0.35) : rgb(kOffBorder);
++    if (hasFocus())
++      border = towardText(m_color, 0.7);
++    p.setPen(QPen(border, hasFocus() ? 2 : 1));
++    p.setBrush(on ? m_color : rgb(kOffFill));
++    p.drawRoundedRect(r, 4, 4);
++    p.setPen(Qt::NoPen);
++    p.setBrush(on ? rgb(g_tones.onAccent) : rgb(g_tones.knobOff));
++    const qreal knob = 17;
++    p.drawRoundedRect(QRectF(on ? r.right() - 3 - knob : r.left() + 3, r.top() + 3, knob, r.height() - 6), 2, 2);
++  }
++};
++
++// A part that can be switched, shown as a small labelled box with a tick when on.
++class Chip : public ColorButton
++{
++public:
++  Chip(const QString &text, QWidget *parent) : ColorButton(parent)
++  {
++    setText(text);
++    setMinimumHeight(34);
++    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
++  }
++  QSize sizeHint() const override
++  {
++    return {fontMetrics().horizontalAdvance(text()) + 42, 34};
++  }
++  QSize minimumSizeHint() const override
++  {
++    return {80, 34};
++  }
++
++protected:
++  void paintEvent(QPaintEvent *) override
++  {
++    QPainter p(this);
++    p.setRenderHint(QPainter::Antialiasing);
++    const bool on = isChecked();
++    const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
++    QColor border = on ? withAlpha(m_color, 190) : rgb(g_tones.chipLine);
++    if (hasFocus())
++      border = towardText(m_color, 0.7);
++    p.setPen(QPen(border, hasFocus() ? 2 : 1));
++    p.setBrush(on ? withAlpha(m_color, 46) : QColor(Qt::transparent));
++    p.drawRoundedRect(r, 5, 5);
++    if (on) {
++      QPen tick(towardText(m_color, 0.45), 1.8);
++      tick.setCapStyle(Qt::RoundCap);
++      tick.setJoinStyle(Qt::RoundJoin);
++      p.setPen(tick);
++      p.setBrush(Qt::NoBrush);
++      const qreal y = r.center().y();
++      QPainterPath path;
++      path.moveTo(r.left() + 10, y);
++      path.lineTo(r.left() + 13.5, y + 3.5);
++      path.lineTo(r.left() + 19.5, y - 3.5);
++      p.drawPath(path);
++    }
++    p.setPen(on ? rgb(g_tones.text) : rgb(g_tones.soft));
++    const QRectF textRect = r.adjusted(27, 0, -8, 0);
++    p.drawText(
++        textRect, Qt::AlignVCenter | Qt::AlignLeft,
++        fontMetrics().elidedText(text(), Qt::ElideRight, int(textRect.width()))
++    );
++  }
++};
++
++// One feature on the left: picks what the side panel shows.
++class FeatureTile : public QWidget
++{
++public:
++  explicit FeatureTile(QWidget *parent = nullptr) : QWidget(parent)
++  {
++    setFocusPolicy(Qt::StrongFocus);
++    setCursor(Qt::PointingHandCursor);
++    setFixedHeight(150);
++    setMinimumWidth(150);
++    m_glow = new QGraphicsDropShadowEffect(this);
++    m_glow->setOffset(0, 0);
++    setGraphicsEffect(m_glow);
++  }
++  std::function<void()> activated;
++
++  void setLook(const QColor &color, bool on, bool selected)
++  {
++    m_color = color;
++    m_on = on;
++    m_selected = selected;
++    m_glow->setEnabled(on || selected);
++    m_glow->setBlurRadius(selected ? 34 : 26);
++    m_glow->setColor(withAlpha(color, selected ? 95 : 48));
++    update();
++  }
++
++protected:
++  void paintEvent(QPaintEvent *) override
++  {
++    QPainter p(this);
++    p.setRenderHint(QPainter::Antialiasing);
++    const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
++    QPainterPath shape;
++    shape.addRoundedRect(r, 8, 8);
++    QLinearGradient fill(r.topLeft(), r.bottomRight());
++    fill.setColorAt(0, rgb(g_tones.tileTop));
++    fill.setColorAt(1, rgb(g_tones.tileBottom));
++    p.fillPath(shape, fill);
++    if (m_on) {
++      p.save();
++      p.setClipPath(shape);
++      p.fillRect(QRectF(r.left(), r.top(), 3, r.height()), m_color);
++      p.restore();
++    }
++    QColor border = m_selected ? towardText(m_color, 0.35) : m_on ? withAlpha(m_color, 140) : rgb(g_tones.tileLine);
++    if (hasFocus())
++      border = towardText(m_color, 0.7);
++    p.setPen(QPen(border, (m_selected || hasFocus()) ? 2 : 1));
++    p.setBrush(Qt::NoBrush);
++    p.drawPath(shape);
++  }
++  void mousePressEvent(QMouseEvent *event) override
++  {
++    if (event->button() == Qt::LeftButton && activated)
++      activated();
++    else
++      QWidget::mousePressEvent(event);
++  }
++  void keyPressEvent(QKeyEvent *event) override
++  {
++    const auto key = event->key();
++    if ((key == Qt::Key_Space || key == Qt::Key_Return || key == Qt::Key_Enter) && activated)
++      activated();
++    else
++      QWidget::keyPressEvent(event);
++  }
++  void focusInEvent(QFocusEvent *event) override
++  {
++    update();
++    QWidget::focusInEvent(event);
++  }
++  void focusOutEvent(QFocusEvent *event) override
++  {
++    update();
++    QWidget::focusOutEvent(event);
++  }
++
++private:
++  QGraphicsDropShadowEffect *m_glow = nullptr;
++  QColor m_color;
++  bool m_on = false;
++  bool m_selected = false;
++};
++
++// A quick fix button whose label is cut with … when the window is narrow, so it never forces it wider.
++class FixButton : public QPushButton
++{
++public:
++  FixButton(const QString &text, QWidget *parent) : QPushButton(text, parent), m_full(text)
++  {
++    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
++    setMinimumWidth(120);
++    setAccessibleName(text);
++  }
++
++protected:
++  void resizeEvent(QResizeEvent *event) override
++  {
++    QPushButton::resizeEvent(event);
++    const int room = width() - iconSize().width() - 40; // padding, border and the icon's gap
++    setText(fontMetrics().elidedText(m_full, Qt::ElideRight, qMax(room, 10)));
++  }
++
++private:
++  QString m_full;
++};
++
++// One line of text, cut with … when it doesn't fit; the whole text is in the tooltip.
++class ElidedLabel : public QLabel
++{
++public:
++  using QLabel::QLabel;
++  QSize minimumSizeHint() const override
++  {
++    return {10, QLabel::minimumSizeHint().height()};
++  }
++  QSize sizeHint() const override
++  {
++    return {10, QLabel::sizeHint().height()};
++  }
++
++protected:
++  void paintEvent(QPaintEvent *) override
++  {
++    QPainter p(this);
++    p.setPen(palette().color(QPalette::WindowText));
++    p.drawText(rect(), Qt::AlignLeft | Qt::AlignVCenter, fontMetrics().elidedText(text(), Qt::ElideRight, width()));
++  }
++};
++
++// A widget that is only drawn: the logo and the coloured line under the top bar.
++class Painted : public QWidget
++{
++public:
++  using QWidget::QWidget;
++  std::function<void(QPainter &, const QRect &)> paint;
++
++protected:
++  void paintEvent(QPaintEvent *) override
++  {
++    QPainter p(this);
++    p.setRenderHint(QPainter::Antialiasing);
++    if (paint)
++      paint(p, rect());
++  }
++};
++
++bool isSwitch(const ExtrasConfig::Row &row)
++{
++  return row.locked.isEmpty() && row.choices.isEmpty();
++}
++
++bool isPlainSwitch(const ExtrasConfig::Row &row)
++{
++  return isSwitch(row) && row.machines.isEmpty();
++}
++
++} // namespace
++
++HomePage::HomePage(ExtrasConfig *config, QWidget *sharing, StatusBar *statusBar, QMenu *menu, QWidget *parent)
++    : QWidget(parent),
++      m_config{config},
++      m_highlight{palette().color(QPalette::Highlight)},
++      m_sharing{sharing}
++{
++  setObjectName(QStringLiteral("HomePage"));
++  setMinimumSize(980, 600);
++
++  QFont base = font();
++  base.setFamilies({QStringLiteral("Inter"), QStringLiteral("Ubuntu Sans"), base.family()});
++  setFont(base);
++
++  // Until the helpers say otherwise: this app's own accent colour.
++  m_zones = QList<QColor>(4, m_highlight);
++  applyPalette();
++  m_sharing->setParent(this);
++  m_sharing->hide();
++
++  auto layout = new QVBoxLayout(this);
++  layout->setContentsMargins(0, 0, 0, 0);
++  layout->setSpacing(0);
++
++  auto top = new QWidget(this);
++  top->setFixedHeight(64);
++  auto topLayout = new QHBoxLayout(top);
++  topLayout->setContentsMargins(28, 0, 28, 0);
++  topLayout->setSpacing(18);
++  auto logo = new Painted(top);
++  logo->setFixedSize(30, 30);
++  logo->paint = [this](QPainter &p, const QRect &r) {
++    const auto color = columnColor(1);
++    p.translate(QRectF(r).center());
++    p.rotate(45);
++    const QRectF square(-7.5, -7.5, 15, 15);
++    for (int i = 3; i >= 1; --i) {
++      p.setPen(QPen(withAlpha(color, 34), 3 + 2 * i));
++      p.drawRect(square);
++    }
++    p.setPen(QPen(color, 3));
++    p.drawRect(square);
++  };
++  m_logo = logo;
++  topLayout->addWidget(logo);
++  topLayout->addWidget(makeLabel(QString::fromLatin1(kDisplayName).toUpper(), styled(base, 17, 900, 5.4), kText, top));
++  topLayout->addStretch(1);
++  m_state = makeLabel({}, styled(base, 12, 600), kDim, top);
++  m_state->setTextFormat(Qt::RichText);
++  topLayout->addWidget(m_state);
++  m_menuButton = new QPushButton(top);
++  m_menuButton->setObjectName(QStringLiteral("menu-button"));
++  m_menuButton->setAccessibleName(tr("Menu"));
++  m_menuButton->setToolTip(tr("Menu (F10)"));
++  m_menuButton->setShortcut(Qt::Key_F10);
++  m_menuButton->setFixedSize(34, 34);
++  m_menuButton->setIconSize(QSize(16, 16));
++  m_menuButton->setMenu(menu);
++  topLayout->addWidget(m_menuButton);
++  layout->addWidget(top);
++
++  auto strip = new Painted(this);
++  strip->setFixedHeight(3);
++  strip->paint = [this](QPainter &p, const QRect &r) {
++    QLinearGradient line(r.topLeft(), r.topRight());
++    line.setColorAt(0, columnColor(0));
++    line.setColorAt(0.5, columnColor(1));
++    line.setColorAt(1, columnColor(2));
++    p.fillRect(r, line);
++  };
++  m_strip = strip;
++  layout->addWidget(strip);
++
++  m_notice = makeLabel({}, styled(base, 13, 600), kAmber, this, true);
++  m_notice->setContentsMargins(28, 12, 28, 0);
++  m_notice->hide();
++  layout->addWidget(m_notice);
++
++  auto main = new QHBoxLayout;
++  main->setContentsMargins(28, 22, 28, 26);
++  main->setSpacing(22);
++  m_left = new QScrollArea(this);
++  m_left->setWidgetResizable(true);
++  m_left->setFrameShape(QFrame::NoFrame);
++  m_left->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
++  m_left->viewport()->setAutoFillBackground(false);
++  auto features = new QVBoxLayout;
++  features->setSpacing(12);
++  auto cardBox = new QHBoxLayout;
++  cardBox->setContentsMargins(4, 4, 14, 0); // in line with the tiles under it
++  cardBox->addWidget(makeCard(statusBar));
++  features->addLayout(cardBox);
++  features->addWidget(m_left, 1);
++  main->addLayout(features, 1);
++
++  m_drawer = new QFrame(this);
++  m_drawer->setObjectName(QStringLiteral("extras-drawer"));
++  m_drawer->setFixedWidth(380);
++  auto drawer = new QVBoxLayout(m_drawer);
++  drawer->setContentsMargins(20, 20, 12, 14);
++  drawer->setSpacing(10);
++  auto head = new QHBoxLayout;
++  head->setContentsMargins(0, 0, 8, 0);
++  head->setSpacing(12);
++  m_drawerIcon = new QLabel(m_drawer);
++  m_drawerTitle = makeLabel({}, styled(base, 16, 900, 3.2), kText, m_drawer, true);
++  m_drawerMasterBox = new QWidget(m_drawer);
++  auto masterBox = new QHBoxLayout(m_drawerMasterBox);
++  masterBox->setContentsMargins(0, 0, 0, 0);
++  head->addWidget(m_drawerIcon);
++  head->addWidget(m_drawerTitle, 1);
++  head->addWidget(m_drawerMasterBox);
++  drawer->addLayout(head);
++  m_drawerHelp = makeLabel({}, styled(base, 13, 400), kDim, m_drawer, true);
++  m_drawerHelp->setContentsMargins(0, 0, 8, 0);
++  m_drawerNote = makeLabel({}, styled(base, 12, 600), kText, m_drawer, true);
++  m_drawerNote->setContentsMargins(0, 0, 8, 0);
++  drawer->addWidget(m_drawerHelp);
++  drawer->addWidget(m_drawerNote);
++  m_drawerScroll = new QScrollArea(m_drawer);
++  m_drawerScroll->setWidgetResizable(true);
++  m_drawerScroll->setFrameShape(QFrame::NoFrame);
++  m_drawerScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
++  m_drawerScroll->viewport()->setAutoFillBackground(false);
++  drawer->addWidget(m_drawerScroll, 1);
++  main->addWidget(m_drawer);
++  layout->addLayout(main, 1);
++
++  connect(m_config, &ExtrasConfig::catalogChanged, this, &HomePage::rebuild);
++  connect(m_config, &ExtrasConfig::changed, this, &HomePage::refresh);
++  rebuild();
++  m_card->setFocus();
++}
++
++void HomePage::paintEvent(QPaintEvent *)
++{
++  QPainter p(this);
++  p.fillRect(rect(), rgb(kBackground));
++  QRadialGradient glow(QPointF(0, 0), 900);
++  glow.setColorAt(0, withAlpha(columnColor(1), 52));
++  glow.setColorAt(0.6, withAlpha(columnColor(1), 0));
++  p.fillRect(rect(), glow);
++  QRadialGradient corner(QPointF(width(), height()), 700);
++  corner.setColorAt(0, withAlpha(columnColor(2), 38));
++  corner.setColorAt(0.6, withAlpha(columnColor(2), 0));
++  p.fillRect(rect(), corner);
++}
++
++QColor HomePage::columnColor(int column) const
++{
++  // Like the keyboard: the left column takes the left zone, the middle the centre, the right the right.
++  static const int zoneOfColumn[] = {2, 1, 0};
++  return m_zones.value(zoneOfColumn[qBound(0, column, 2)]);
++}
++
++QColor HomePage::sectionColor(int index) const
++{
++  return columnColor(index % 3);
++}
++
++// The section in the side panel, or -1 for mouse and keyboard sharing.
++int HomePage::selectedSection() const
++{
++  const auto &sections = m_config->sections();
++  for (int i = 0; i < sections.size(); ++i)
++    if (sections.at(i).title == m_selected)
++      return i;
++  return -1;
++}
++
++QColor HomePage::selectedColor() const
++{
++  const int index = selectedSection();
++  return index < 0 ? columnColor(1) : sectionColor(index);
++}
++
++// For the whole app, so its menus and dialogs match the page.
++void HomePage::applyPalette()
++{
++  auto pal = toned(QApplication::palette());
++  pal.setColor(QPalette::Highlight, columnColor(1));
++  QApplication::setPalette(pal);
++}
++
++QWidget *HomePage::makeCard(StatusBar *statusBar)
++{
++  auto card = new FeatureTile(this);
++  card->setObjectName(QStringLiteral("sharing-card"));
++  card->setAccessibleName(tr("Mouse and keyboard"));
++  card->setFixedHeight(136);
++  card->activated = [this] { showSharing(); };
++  auto layout = new QHBoxLayout(card);
++  layout->setContentsMargins(18, 16, 16, 12);
++  layout->setSpacing(16);
++
++  auto text = new QVBoxLayout;
++  text->setSpacing(5);
++  m_cardIcon = new QLabel(card);
++  text->addWidget(m_cardIcon);
++  text->addStretch(1);
++  text->addWidget(makeLabel(tr("MOUSE AND KEYBOARD"), styled(font(), 15, 800, 1.2), kText, card));
++  statusBar->setSizeGripEnabled(false);
++  text->addWidget(statusBar);
++  layout->addLayout(text, 3);
++
++  auto picture = new Painted(card);
++  picture->setObjectName(QStringLiteral("sharing-picture"));
++  picture->paint = [this](QPainter &p, const QRect &r) {
++    if (m_computers.isEmpty())
++      return;
++    const auto color = columnColor(1);
++    const qreal slot = qreal(r.width()) / m_computers.size();
++    const qreal wide = qMin(76.0, slot * 0.6);
++    const qreal high = wide * 0.62;
++    const qreal middle = 8 + high / 2;
++    p.setFont(styled(font(), 12, 600));
++    for (int i = 0; i < m_computers.size(); ++i) {
++      const auto &computer = m_computers.at(i);
++      const auto line = computer.connected ? towardText(color, 0.3) : rgb(g_tones.iconOff);
++      const qreal x = slot * (i + 0.5);
++      if (i > 0) { // the link to the one before
++        const bool linked = computer.connected && m_computers.at(i - 1).connected;
++        p.setPen(QPen(linked ? rgb(kGreen) : rgb(g_tones.iconOff), 2, linked ? Qt::SolidLine : Qt::DotLine));
++        p.drawLine(QPointF(x - slot + wide / 2 + 14, middle), QPointF(x - wide / 2 - 14, middle));
++      }
++      p.setPen(QPen(line, 2));
++      p.setBrush(computer.connected ? withAlpha(color, 60) : QColor(Qt::transparent));
++      p.drawRoundedRect(QRectF(x - wide / 2, 8, wide, high), 5, 5);
++      p.drawLine(QPointF(x - wide / 2 - 8, 14 + high), QPointF(x + wide / 2 + 8, 14 + high));
++      p.setPen(computer.connected ? rgb(kText) : rgb(kDim));
++      const QRectF label(slot * i + 4, 22 + high, slot - 8, 20);
++      p.drawText(label, Qt::AlignCenter, p.fontMetrics().elidedText(computer.name, Qt::ElideMiddle, int(label.width())));
++    }
++  };
++  m_picture = picture;
++  layout->addWidget(picture, 4);
++
++  m_sharingToggle = new Toggle(card);
++  m_sharingToggle->setObjectName(QStringLiteral("sharing-toggle"));
++  m_sharingToggle->setAccessibleName(tr("Share the mouse and keyboard"));
++  connect(m_sharingToggle, &QAbstractButton::clicked, this, &HomePage::sharingSwitched);
++  layout->addWidget(m_sharingToggle, 0, Qt::AlignTop);
++  m_card = card;
++  return card;
++}
++
++void HomePage::setSharing(bool running, bool canSwitch, const QList<Computer> &computers)
++{
++  m_sharingToggle->setChecked(running);
++  m_sharingToggle->setEnabled(canSwitch);
++  m_computers = computers;
++  m_picture->update();
++  refresh();
++}
++
++// The side panel's page: the previous one goes, except the sharing settings, which the main window keeps using.
++void HomePage::setDrawerPage(QWidget *page)
++{
++  if (m_drawerScroll->widget() == m_sharing) {
++    m_drawerScroll->takeWidget();
++    m_sharing->setParent(this);
++    m_sharing->hide();
++  }
++  m_drawerScroll->setWidget(page);
++  page->show();
++}
++
++void HomePage::showSharing()
++{
++  m_selected.clear();
++  m_controls.clear();
++  m_chipRows.clear();
++  m_parts = nullptr;
++  m_chipNotes = nullptr;
++  m_master = {};
++  m_masterToggle = nullptr;
++  qDeleteAll(m_drawerMasterBox->findChildren<QWidget *>(Qt::FindDirectChildrenOnly));
++  m_drawerTitle->setText(tr("MOUSE AND KEYBOARD"));
++  m_drawerHelp->setText(tr("One mouse and keyboard for all your computers: move the pointer over the edge of the screen."));
++  m_drawerHelp->show();
++  if (m_drawerScroll->widget() != m_sharing)
++    setDrawerPage(m_sharing);
++  applyColors();
++  refresh();
++}
++
++QString HomePage::note(const ExtrasConfig::Row &row, bool *problem) const
++{
++  // What the helpers say, when it says more than the switch already shows.
++  *problem = false;
++  QStringList parts;
++  const auto machines = row.machines.isEmpty() ? QStringList{QString()} : row.machines;
++  for (const auto &machine : machines) {
++    bool bad = false;
++    const auto text = m_config->status(row.key, machine, &bad);
++    *problem = *problem || bad;
++    if (text.isEmpty() || (!bad && (text == QLatin1String("On") || text == QLatin1String("Off"))))
++      continue;
++    parts << (machine.isEmpty() ? text : QStringLiteral("%1: %2").arg(m_config->machineName(machine), text));
++  }
++  return parts.join(QStringLiteral(" · "));
++}
++
++QString HomePage::summary(const ExtrasConfig::Section &section, QString *dot, int *on, int *total) const
++{
++  *on = *total = 0;
++  if (!section.master.isEmpty()) {
++    ExtrasConfig::Row master;
++    for (const auto &row : section.rows) {
++      if (row.key == section.master)
++        master = row;
++      else if (isPlainSwitch(row)) {
++        ++*total;
++        *on += m_config->isOn(row) ? 1 : 0;
++      }
++    }
++    if (!m_config->isOn(master)) {
++      *dot = QStringLiteral("off");
++      return tr("Off");
++    }
++    bool problem = false;
++    const auto said = note(master, &problem);
++    *dot = problem ? QStringLiteral("problem") : QStringLiteral("on");
++    if (!said.isEmpty())
++      return said;
++    return *total ? tr("On · %1 of %2 parts on").arg(*on).arg(*total) : tr("On");
++  }
++  QString extra;
++  bool problem = false;
++  for (const auto &row : section.rows) {
++    if (!isSwitch(row))
++      continue;
++    for (const auto &machine : row.machines.isEmpty() ? QStringList{QString()} : row.machines) {
++      ++*total;
++      *on += m_config->isOn(row, machine) ? 1 : 0;
++    }
++    bool bad = false;
++    const auto said = note(row, &bad);
++    problem = problem || bad;
++    if (extra.isEmpty() && bad)
++      extra = said;
++  }
++  *dot = problem ? QStringLiteral("problem") : *on ? QStringLiteral("on") : QStringLiteral("off");
++  QString text = *on ? tr("%1 of %2 on").arg(*on).arg(*total) : tr("All off");
++  if (!extra.isEmpty())
++    text += QStringLiteral(" · ") + extra;
++  return text;
++}
++
++QAbstractButton *HomePage::addToggle(const ExtrasConfig::Row &row, const QString &machine, QWidget *parent)
++{
++  auto toggle = new Toggle(parent);
++  toggle->setObjectName(QStringLiteral("extras-%1%2").arg(row.key, machine.isEmpty() ? QString() : "-" + machine));
++  toggle->setAccessibleName(
++      machine.isEmpty() ? row.label : QStringLiteral("%1 (%2)").arg(row.label, m_config->machineName(machine))
++  );
++  connect(toggle, &QAbstractButton::toggled, this, [this, row, machine](bool on) {
++    m_config->setOn(row, machine, on);
++  });
++  return toggle;
++}
++
++void HomePage::rebuild()
++{
++  m_tiles.clear();
++  m_fixes.clear();
++  m_fixStatus = nullptr;
++  const auto &sections = m_config->sections();
++
++  auto page = new QWidget;
++  page->setObjectName(QStringLiteral("extras-page"));
++  auto layout = new QVBoxLayout(page);
++  layout->setContentsMargins(4, 4, 14, 4); // room for the tiles' glow and the scroll bar
++  layout->setSpacing(14);
++
++  if (sections.isEmpty()) {
++    layout->addWidget(makeLabel(
++        tr("Nothing more to switch yet. The Deskbond service lists what can be switched when it starts, "
++           "and it hasn't done that on this computer."),
++        styled(font(), 14, 400), kDim, page, true
++    ));
++  } else {
++    auto grid = new QGridLayout;
++    grid->setSpacing(16);
++    for (int i = 0; i < sections.size(); ++i)
++      grid->addWidget(makeTile(i, i % 3), i / 3, i % 3);
++    for (int column = 0; column < 3; ++column)
++      grid->setColumnStretch(column, 1);
++    layout->addLayout(grid);
++  }
++
++  if (!m_config->actions().isEmpty()) {
++    layout->addSpacing(8);
++    layout->addWidget(makeLabel(tr("QUICK FIXES"), styled(font(), 11, 800, 2.2), kCaption, page));
++    auto fixes = new QGridLayout;
++    fixes->setSpacing(10);
++    int i = 0;
++    for (const auto &action : m_config->actions()) {
++      auto button = new FixButton(action.label.toUpper(), page);
++      button->setObjectName(QStringLiteral("extras-action-%1").arg(action.key));
++      button->setProperty("iconSvg", action.iconSvg);
++      button->setFont(styled(font(), 12, 800, 1.3));
++      button->setToolTip(action.help);
++      button->setCursor(Qt::PointingHandCursor);
++      button->setIconSize(QSize(14, 14));
++      button->setAutoDefault(false); // Enter elsewhere in the window must never unstick keys or clear things
++      connect(button, &QPushButton::clicked, this, [this, action] {
++        m_lastAction = action.key;
++        const bool asked = m_config->runAction(action.key);
++        if (!m_fixStatus)
++          return;
++        m_fixStatus->setText(asked ? tr("%1: asked…").arg(action.label) : tr("Couldn't ask the Deskbond service."));
++        setColor(m_fixStatus, rgb(asked ? kDim : kAmber));
++        m_fixStatus->show();
++      });
++      fixes->addWidget(button, i / 2, i % 2);
++      m_fixes << button;
++      ++i;
++    }
++    fixes->setColumnStretch(0, 1);
++    fixes->setColumnStretch(1, 1);
++    layout->addLayout(fixes);
++    m_fixStatus = makeLabel({}, styled(font(), 12, 600), kDim, page, true);
++    m_fixStatus->hide();
++    layout->addWidget(m_fixStatus);
++  }
++  layout->addStretch(1);
++  m_left->setWidget(page); // deletes the previous page
++
++  if (const int index = selectedSection(); index >= 0)
++    showSection(index);
++  else
++    showSharing();
++}
++
++QWidget *HomePage::makeTile(int index, int column)
++{
++  Q_UNUSED(column)
++  const auto &section = m_config->sections().at(index);
++  auto tile = new FeatureTile;
++  tile->setObjectName(QStringLiteral("extras-tile-%1").arg(index));
++  tile->setAccessibleName(section.title);
++  tile->activated = [this, index] { showSection(index); };
++  auto grid = new QGridLayout(tile);
++  grid->setContentsMargins(18, 16, 16, 16);
++  grid->setHorizontalSpacing(8);
++  grid->setVerticalSpacing(5);
++
++  Tile t;
++  t.section = index;
++  t.widget = tile;
++  t.icon = new QLabel(tile);
++  grid->addWidget(t.icon, 0, 0, Qt::AlignLeft | Qt::AlignTop);
++  if (!section.master.isEmpty()) {
++    for (const auto &row : section.rows)
++      if (row.key == section.master)
++        t.toggle = addToggle(row, {}, tile);
++    grid->addWidget(t.toggle, 0, 1, Qt::AlignRight | Qt::AlignTop);
++  } else {
++    t.counter = new QLabel(tile);
++    t.counter->setTextFormat(Qt::RichText);
++    t.counter->setFont(styled(font(), 12, 700, 1.2));
++    grid->addWidget(t.counter, 0, 1, Qt::AlignRight | Qt::AlignTop);
++  }
++  grid->setRowStretch(1, 1);
++  grid->addWidget(makeLabel(section.title.toUpper(), styled(font(), 15, 800, 1.2), kText, tile, true), 2, 0, 1, 2);
++  auto line = new QHBoxLayout;
++  line->setSpacing(8);
++  t.dot = new QLabel(tile);
++  setDot(t.dot, kGrey);
++  t.status = new ElidedLabel(tile);
++  t.status->setFont(styled(font(), 12, 400));
++  setColor(t.status, rgb(kDim));
++  line->addWidget(t.dot, 0, Qt::AlignVCenter);
++  line->addWidget(t.status, 1);
++  grid->addLayout(line, 3, 0, 1, 2);
++  m_tiles << t;
++  return tile;
++}
++
++QWidget *HomePage::makeChips(const QList<ExtrasConfig::Row> &rows)
++{
++  auto box = new QWidget;
++  auto grid = new QGridLayout(box);
++  grid->setContentsMargins(0, 0, 0, 0);
++  grid->setSpacing(8);
++  bool twoColumns = true;
++  for (const auto &row : rows)
++    twoColumns = twoColumns && row.shortLabel.size() <= 16;
++  int i = 0;
++  for (const auto &row : rows) {
++    auto chip = new Chip(row.shortLabel, box);
++    chip->setObjectName(QStringLiteral("extras-%1").arg(row.key));
++    chip->setFont(styled(font(), 13, 500));
++    chip->setToolTip(row.help);
++    chip->setAccessibleName(row.label);
++    connect(chip, &QAbstractButton::toggled, this, [this, row](bool on) { m_config->setOn(row, {}, on); });
++    grid->addWidget(chip, twoColumns ? i / 2 : i, twoColumns ? i % 2 : 0);
++    Control control;
++    control.row = row;
++    control.button = chip;
++    m_controls << control;
++    m_chipRows << row;
++    ++i;
++  }
++  if (twoColumns) {
++    grid->setColumnStretch(0, 1);
++    grid->setColumnStretch(1, 1);
++  }
++  return box;
++}
++
++QWidget *HomePage::makeRow(const ExtrasConfig::Row &row)
++{
++  auto widget = new QWidget;
++  widget->setObjectName(QStringLiteral("extras-row-%1").arg(row.key));
++  auto layout = new QVBoxLayout(widget);
++  layout->setContentsMargins(0, 4, 0, 4);
++  layout->setSpacing(4);
++  auto top = new QHBoxLayout;
++  top->setSpacing(10);
++  top->addWidget(makeLabel(row.shortLabel, styled(font(), 14, 600), row.locked.isEmpty() ? kText : kDim, widget, true), 1);
++
++  Control control;
++  control.row = row;
++  if (!row.locked.isEmpty()) {
++    auto lock = makeLabel(tr("LOCKED"), styled(font(), 11, 800, 1.6), kCaption, widget);
++    lock->setToolTip(row.locked);
++    top->addWidget(lock, 0, Qt::AlignTop);
++  } else if (isPlainSwitch(row)) {
++    control.button = addToggle(row, {}, widget);
++    top->addWidget(control.button, 0, Qt::AlignTop);
++  }
++  layout->addLayout(top);
++  if (!row.help.isEmpty())
++    layout->addWidget(makeLabel(row.help, styled(font(), 12, 400), kDim, widget, true));
++  if (!row.locked.isEmpty())
++    layout->addWidget(makeLabel(row.locked, styled(font(), 12, 600), kAmber, widget, true));
++
++  if (!row.locked.isEmpty() || !row.choices.isEmpty()) {
++    // nothing to switch here
++  } else if (!row.machines.isEmpty()) {
++    auto line = new QHBoxLayout;
++    line->setSpacing(10);
++    for (const auto &machine : row.machines) {
++      line->addWidget(makeLabel(m_config->machineName(machine), styled(font(), 13, 600), kDim, widget));
++      Control perMachine;
++      perMachine.row = row;
++      perMachine.machine = machine;
++      perMachine.button = addToggle(row, machine, widget);
++      line->addWidget(perMachine.button);
++      line->addSpacing(14);
++      m_controls << perMachine;
++    }
++    line->addStretch(1);
++    layout->addLayout(line);
++  }
++  if (!row.locked.isEmpty()) {
++    // nothing to pick either
++  } else if (!row.choices.isEmpty()) {
++    auto combo = new PickerBox(widget);
++    combo->setObjectName(QStringLiteral("extras-%1").arg(row.key));
++    combo->setFont(styled(font(), 13, 400));
++    combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
++    combo->setMinimumContentsLength(16);
++    for (const auto &choice : row.choices)
++      combo->addItem(choice.label, choice.value);
++    connect(combo, &QComboBox::currentIndexChanged, this, [this, row, combo](int index) {
++      if (index >= 0)
++        m_config->setChoice(row, combo->itemData(index).toString());
++    });
++    control.combo = combo;
++    layout->addWidget(combo);
++  }
++  control.note = makeLabel({}, styled(font(), 12, 600), kText, widget, true);
++  control.note->hide();
++  layout->addWidget(control.note);
++  m_controls << control;
++  return widget;
++}
++
++void HomePage::showSection(int index)
++{
++  const auto &sections = m_config->sections();
++  if (index < 0 || index >= sections.size())
++    return;
++  const auto section = sections.at(index);
++  m_selected = section.title;
++  m_controls.clear();
++  m_chipRows.clear();
++  m_parts = nullptr;
++  m_chipNotes = nullptr;
++  m_master = {};
++  m_masterToggle = nullptr;
++
++  qDeleteAll(m_drawerMasterBox->findChildren<QWidget *>(Qt::FindDirectChildrenOnly));
++  m_drawerTitle->setText(section.title.toUpper());
++  m_drawerHelp->clear();
++  for (const auto &row : section.rows) {
++    if (row.key != section.master)
++      continue;
++    m_master = row;
++    m_masterToggle = addToggle(row, {}, m_drawerMasterBox);
++    m_drawerMasterBox->layout()->addWidget(m_masterToggle);
++    m_drawerHelp->setText(row.help);
++  }
++  m_drawerHelp->setVisible(!m_drawerHelp->text().isEmpty());
++
++  auto page = new QWidget;
++  page->setObjectName(QStringLiteral("extras-page"));
++  auto layout = new QVBoxLayout(page);
++  layout->setContentsMargins(0, 6, 10, 6);
++  layout->setSpacing(10);
++  auto addLine = [](QVBoxLayout *to, QWidget *parent) {
++    auto line = new QFrame(parent);
++    line->setObjectName(QStringLiteral("extras-line"));
++    to->addWidget(line);
++  };
++
++  if (!m_master.key.isEmpty()) {
++    m_parts = new QWidget(page);
++    auto parts = new QVBoxLayout(m_parts);
++    parts->setContentsMargins(0, 0, 0, 0);
++    parts->setSpacing(10);
++    // Plain switches become chips, under their group's caption; the rest get a row each.
++    QStringList groups;
++    QList<ExtrasConfig::Row> others;
++    for (const auto &row : section.rows) {
++      if (row.key == m_master.key)
++        continue;
++      if (isPlainSwitch(row) && !groups.contains(row.group))
++        groups << row.group;
++      else if (!isPlainSwitch(row))
++        others << row;
++    }
++    for (const auto &group : std::as_const(groups)) {
++      QList<ExtrasConfig::Row> rows;
++      for (const auto &row : section.rows)
++        if (row.key != m_master.key && isPlainSwitch(row) && row.group == group)
++          rows << row;
++      if (!group.isEmpty())
++        parts->addWidget(makeLabel(group.toUpper(), styled(font(), 11, 800, 2.2), kCaption, m_parts));
++      parts->addWidget(makeChips(rows));
++      parts->addSpacing(4);
++    }
++    m_chipNotes = makeLabel({}, styled(font(), 12, 600), kText, m_parts, true);
++    m_chipNotes->hide();
++    parts->addWidget(m_chipNotes);
++    for (int i = 0; i < others.size(); ++i) {
++      if (i > 0 || !groups.isEmpty())
++        addLine(parts, m_parts);
++      parts->addWidget(makeRow(others.at(i)));
++    }
++    auto dim = new QGraphicsOpacityEffect(m_parts);
++    dim->setOpacity(0.45);
++    dim->setEnabled(false);
++    m_parts->setGraphicsEffect(dim);
++    layout->addWidget(m_parts);
++  } else {
++    bool first = true;
++    for (const auto &row : section.rows) {
++      if (!first)
++        addLine(layout, page);
++      first = false;
++      layout->addWidget(makeRow(row));
++    }
++  }
++  layout->addStretch(1);
++  setDrawerPage(page);
++  applyColors();
++  refresh();
++}
++
++void HomePage::applyColors()
++{
++  const int selected = selectedSection();
++  const auto accent = selectedColor();
++  setStyleSheet(QStringLiteral(R"(
++QFrame#extras-drawer { background: %4; border: 1px solid %5; border-radius: 8px; }
++QWidget#extras-page { background: transparent; }
++QScrollArea { background: transparent; border: 0; }
++QScrollBar:vertical { background: transparent; width: 8px; margin: 0; }
++QScrollBar::handle:vertical { background: %6; border-radius: 4px; min-height: 30px; }
++QScrollBar::handle:vertical:hover { background: %1; }
++QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
++QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
++QComboBox { background: %7; color: %8; border: 1px solid %6; border-radius: 5px; padding: 5px 28px 5px 10px; }
++QComboBox:focus, QComboBox:on { border-color: %1; }
++QComboBox::drop-down { border: 0; width: 24px; }
++QComboBox QAbstractItemView { background: %7; color: %8; border: 1px solid %6;
++  selection-background-color: %2; outline: 0; }
++QPushButton { background: transparent; color: %9; border: 1px solid %6; border-radius: 5px;
++  padding: 9px 14px; text-align: left; }
++QPushButton:hover { border-color: %1; }
++QPushButton:focus { border: 2px solid %3; padding: 8px 13px; }
++QPushButton:pressed { background: %2; }
++QPushButton#menu-button { padding: 0; text-align: center; }
++QPushButton#menu-button::menu-indicator { image: none; width: 0; }
++QStatusBar, QStatusBar::item { background: transparent; border: 0; }
++QStatusBar QPushButton, QWidget#sharing QPushButton#btnEditName { border: 1px solid transparent; padding: 0; }
++QStatusBar QPushButton:focus, QWidget#sharing QPushButton#btnEditName:focus { border-color: %3; }
++QStatusBar QLabel { color: %9; }
++QWidget#sharing { background: transparent; }
++QWidget#sharing *, QStatusBar * { font-family: "Inter", "Ubuntu Sans"; font-size: 13px; font-weight: 500; }
++QGroupBox { border: 0; margin: 0; padding: 0; }
++QWidget#sharing QPushButton { padding: 0 12px; text-align: center; }
++QWidget#sharing QPushButton#btnSaveServerConfig, QWidget#sharing QPushButton#btnRestartCore { padding: 0; }
++QRadioButton { spacing: 10px; padding: 4px 0; }
++QRadioButton::indicator { width: 14px; height: 14px; border: 1px solid %9; border-radius: 8px; background: transparent; }
++QRadioButton::indicator:checked { border: 5px solid %1; width: 6px; height: 6px; background: white; }
++QRadioButton:focus { color: %3; }
++QPushButton:disabled { color: %6; }
++QLineEdit { background: %7; color: %8; border: 1px solid %6; border-radius: 5px; padding: 5px 10px; }
++QLineEdit:focus { border-color: %1; }
++QFrame#extras-line { background: %10; border: 0; min-height: 1px; max-height: 1px; }
++QToolTip { background: %7; color: %8; border: 1px solid %6; padding: 6px; }
++)")
++                    .arg(accent.name(), cssRgba(accent, 0.35), towardText(accent, 0.6).name(),
++                         cssRgba(g_tones.drawer, g_tones.drawer.alphaF()), rgb(g_tones.drawerLine).name(),
++                         rgb(g_tones.offBorder).name(), rgb(g_tones.field).name(), rgb(g_tones.fieldText).name(),
++                         rgb(g_tones.buttonText).name())
++                    .arg(rgb(g_tones.separator).name()));
++
++  for (const auto &control : std::as_const(m_controls))
++    if (control.button)
++      static_cast<ColorButton *>(control.button)->setColor(accent);
++  if (m_masterToggle)
++    static_cast<ColorButton *>(m_masterToggle)->setColor(accent);
++  setIcon(
++      m_drawerIcon, selected < 0 ? kSharingIcon : m_config->sections().at(selected).iconSvg, 22, towardText(accent, 0.3)
++  );
++  static_cast<ColorButton *>(m_sharingToggle)->setColor(columnColor(1));
++  m_menuButton->setIcon(QIcon(tinted(kMenuIcon, 16, rgb(g_tones.text), devicePixelRatioF())));
++  m_picture->update();
++  for (auto *fix : std::as_const(m_fixes))
++    fix->setIcon(QIcon(tinted(fix->property("iconSvg").toString(), 14, towardText(columnColor(1), 0.3), devicePixelRatioF())));
++  m_logo->update();
++  m_strip->update();
++  update();
++}
++
++void HomePage::refreshTile(const Tile &tile)
++{
++  const auto &section = m_config->sections().at(tile.section);
++  QString dot;
++  int on = 0;
++  int total = 0;
++  const auto text = summary(section, &dot, &on, &total);
++  const bool lit = dot != QLatin1String("off");
++  const auto color = sectionColor(tile.section);
++  static_cast<FeatureTile *>(tile.widget)->setLook(color, lit, section.title == m_selected);
++  setIcon(tile.icon, section.iconSvg, 38, lit ? towardText(color, 0.3) : rgb(g_tones.iconOff));
++  if (tile.toggle) {
++    const QSignalBlocker blocker(tile.toggle);
++    for (const auto &row : section.rows)
++      if (row.key == section.master)
++        tile.toggle->setChecked(m_config->isOn(row));
++    static_cast<ColorButton *>(tile.toggle)->setColor(color);
++  }
++  if (tile.counter) {
++    tile.counter->setVisible(total > 0);
++    tile.counter->setText(
++        QStringLiteral("<span style='font-size:22px; font-weight:900; color:%3'>%1</span>"
++                       "<span style='color:%4'>/%2 ON</span>")
++            .arg(on)
++            .arg(total)
++            .arg(rgb(g_tones.text).name(), rgb(g_tones.caption).name())
++    );
++  }
++  setDot(tile.dot, dot == QLatin1String("on") ? kGreen : dot == QLatin1String("problem") ? kAmber : kGrey);
++  tile.status->setText(text);
++  tile.status->setToolTip(text);
++}
++
++void HomePage::refresh()
++{
++  QString notice;
++  if (m_config->settingsBroken())
++    notice = tr("The saved switches can't be read (%1 is damaged), so this shows the defaults. The helpers "
++                "keep their last good settings until you change a switch here.")
++                 .arg(m_config->settingsFile());
++  else if (m_config->available() && !m_config->helpersRunning())
++    notice = tr("The helpers aren't reporting in: switches are saved, but nothing confirms them yet.");
++  m_notice->setText(notice);
++  m_notice->setVisible(!notice.isEmpty());
++
++  const auto stateDot = [](QRgb color) {
++    return QStringLiteral("<span style='color:%1'>●</span>&nbsp;&nbsp;").arg(rgb(color).name());
++  };
++  if (!m_config->available())
++    m_state->setText(stateDot(kGrey) + tr("Deskbond service not running"));
++  else if (!m_config->helpersRunning())
++    m_state->setText(stateDot(kAmber) + tr("Helpers not reporting"));
++  else
++    m_state->setText(stateDot(kGreen) + tr("Deskbond service running"));
++
++  const auto look = m_config->themeLook();
++  const QColor lookAccent(look.value(QStringLiteral("accent")).toString());
++  auto zones = look.isEmpty() || !lookAccent.isValid() ? m_config->themeColors() : QList<QColor>(4, lookAccent);
++  if (const auto tones = look.isEmpty() ? Tones{} : tonesOf(look); !(tones == g_tones)) {
++    const auto old = g_tones;
++    g_tones = tones;
++    // Labels keep the colour they were made with: move each from the old tone to the new one.
++    for (auto *label : findChildren<QLabel *>()) {
++      const auto color = label->property("textColor").value<QColor>();
++      for (const auto &[from, to] : {std::pair{old.text, g_tones.text}, {old.dim, g_tones.dim}, {old.caption, g_tones.caption}})
++        if (color == rgb(from)) {
++          setColor(label, rgb(to));
++          break;
++        }
++    }
++    applyPalette();
++    m_zones.clear(); // so the colours below are applied
++    for (auto *widget : findChildren<QWidget *>())
++      widget->update();
++  }
++  if (zones.size() != 4)
++    zones = QList<QColor>(4, m_highlight);
++  if (zones != m_zones) {
++    m_zones = zones;
++    applyPalette();
++    applyColors();
++  }
++
++  for (const auto &tile : std::as_const(m_tiles))
++    refreshTile(tile);
++  const bool sharing = m_sharingToggle->isChecked();
++  static_cast<FeatureTile *>(m_card)->setLook(columnColor(1), sharing, selectedSection() < 0);
++  setIcon(m_cardIcon, kSharingIcon, 38, sharing ? towardText(columnColor(1), 0.3) : rgb(g_tones.iconOff));
++
++  const bool masterOn = m_master.key.isEmpty() || m_config->isOn(m_master);
++  const auto accent = selectedColor();
++  if (m_masterToggle) {
++    const QSignalBlocker blocker(m_masterToggle);
++    m_masterToggle->setChecked(m_config->isOn(m_master));
++    bool problem = false;
++    const auto said = m_config->isOn(m_master) ? note(m_master, &problem) : QString();
++    m_drawerNote->setText(said);
++    setColor(m_drawerNote, problem ? rgb(kAmber) : towardText(accent, 0.45));
++  } else {
++    m_drawerNote->clear();
++  }
++  m_drawerNote->setVisible(!m_drawerNote->text().isEmpty());
++
++  for (const auto &control : std::as_const(m_controls)) {
++    const auto &row = control.row;
++    if (control.button) {
++      const QSignalBlocker blocker(control.button);
++      control.button->setChecked(m_config->isOn(row, control.machine));
++    }
++    if (control.combo) {
++      const QSignalBlocker blocker(control.combo);
++      control.combo->setCurrentIndex(control.combo->findData(m_config->choice(row)));
++    }
++    if (control.note) {
++      bool problem = false;
++      const auto said = masterOn ? note(row, &problem) : QString();
++      control.note->setText(said);
++      control.note->setVisible(!said.isEmpty());
++      setColor(control.note, problem ? rgb(kAmber) : towardText(accent, 0.45));
++    }
++  }
++  if (m_chipNotes) {
++    QStringList lines;
++    bool anyProblem = false;
++    for (const auto &row : std::as_const(m_chipRows)) {
++      bool problem = false;
++      const auto said = masterOn ? note(row, &problem) : QString();
++      if (!said.isEmpty())
++        lines << QStringLiteral("%1: %2").arg(row.shortLabel, said);
++      anyProblem = anyProblem || problem;
++    }
++    m_chipNotes->setText(lines.join(QLatin1Char('\n')));
++    m_chipNotes->setVisible(!lines.isEmpty());
++    setColor(m_chipNotes, anyProblem ? rgb(kAmber) : towardText(accent, 0.45));
++  }
++  if (m_parts && m_parts->graphicsEffect())
++    m_parts->graphicsEffect()->setEnabled(!masterOn);
++
++  if (m_fixStatus && !m_lastAction.isEmpty()) {
++    bool problem = false;
++    const auto said = m_config->status(QStringLiteral("action:") + m_lastAction, {}, &problem);
++    if (!said.isEmpty()) {
++      QString label = m_lastAction;
++      for (const auto &action : m_config->actions())
++        if (action.key == m_lastAction)
++          label = action.label;
++      m_fixStatus->setText(QStringLiteral("%1: %2").arg(label, said));
++      setColor(m_fixStatus, rgb(problem ? kAmber : kDim));
++      m_fixStatus->show();
++    }
++  }
++}
+diff --git a/src/lib/gui/widgets/HomePage.h b/src/lib/gui/widgets/HomePage.h
+new file mode 100644
+index 0000000000..1b4576a683
+--- /dev/null
++++ b/src/lib/gui/widgets/HomePage.h
+@@ -0,0 +1,124 @@
++/*
++ * Deskflow -- mouse and keyboard sharing utility
++ * Local addition: the page that fills the main window. Mouse and keyboard sharing is the card on top,
++ * the helpers next to Deskflow are the tiles under it, and the side panel holds the chosen one's settings.
++ * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
++ */
++
++#pragma once
++
++#include "gui/ExtrasConfig.h"
++
++#include <QColor>
++#include <QWidget>
++#include <QList>
++
++class QAbstractButton;
++class QComboBox;
++class QGridLayout;
++class QLabel;
++class QMenu;
++class QPushButton;
++class QScrollArea;
++class QVBoxLayout;
++class QWidget;
++class StatusBar;
++
++class HomePage : public QWidget
++{
++  Q_OBJECT
++
++public:
++  struct Computer // one in the card's picture, left to right
++  {
++    QString name;
++    bool connected = false;
++  };
++
++  /// @param sharing the settings of mouse and keyboard sharing, shown in the side panel
++  HomePage(ExtrasConfig *config, QWidget *sharing, StatusBar *statusBar, QMenu *menu, QWidget *parent = nullptr);
++  void setSharing(bool running, bool canSwitch, const QList<Computer> &computers);
++
++Q_SIGNALS:
++  void sharingSwitched();
++
++protected:
++  void paintEvent(QPaintEvent *event) override;
++
++private:
++  struct Control // a switch, a chip or a picker in the side panel, and its status line
++  {
++    ExtrasConfig::Row row;
++    QString machine;
++    QAbstractButton *button = nullptr;
++    QComboBox *combo = nullptr;
++    QLabel *note = nullptr;
++  };
++  struct Tile // one feature on the left
++  {
++    int section = 0;
++    QWidget *widget = nullptr;
++    QAbstractButton *toggle = nullptr; // the section's master switch, if it has one
++    QLabel *icon = nullptr;
++    QLabel *counter = nullptr;
++    QLabel *dot = nullptr;
++    QLabel *status = nullptr;
++  };
++
++  QWidget *makeCard(StatusBar *statusBar);
++  void showSharing();
++  void setDrawerPage(QWidget *page);
++  int selectedSection() const;
++  QColor selectedColor() const;
++  void applyPalette();
++  void rebuild();
++  void showSection(int index);
++  void refresh();
++  void applyColors();
++  void refreshTile(const Tile &tile);
++  QWidget *makeTile(int index, int column);
++  QWidget *makeRow(const ExtrasConfig::Row &row);
++  QWidget *makeChips(const QList<ExtrasConfig::Row> &rows);
++  QAbstractButton *addToggle(const ExtrasConfig::Row &row, const QString &machine, QWidget *parent);
++  QColor columnColor(int column) const;
++  QColor sectionColor(int index) const;
++  QString summary(const ExtrasConfig::Section &section, QString *dot, int *on, int *total) const;
++  QString note(const ExtrasConfig::Row &row, bool *problem) const;
++
++  ExtrasConfig *m_config;
++  QList<QColor> m_zones; // right, centre, left, WASD (the keyboard's order)
++  QString m_selected;    // the section shown in the side panel, by title; empty: mouse and keyboard sharing
++  QString m_lastAction;
++
++  QColor m_highlight; // the desktop's own, before this page changed the app's palette
++
++  QWidget *m_sharing = nullptr;
++  QWidget *m_card = nullptr;
++  QLabel *m_cardIcon = nullptr;
++  QWidget *m_picture = nullptr;
++  QAbstractButton *m_sharingToggle = nullptr;
++  QPushButton *m_menuButton = nullptr;
++  QList<Computer> m_computers;
++  QWidget *m_logo = nullptr;
++  QWidget *m_strip = nullptr;
++  QLabel *m_state = nullptr;
++  QLabel *m_notice = nullptr;
++  QScrollArea *m_left = nullptr;
++  QWidget *m_drawer = nullptr;
++  QLabel *m_drawerIcon = nullptr;
++  QLabel *m_drawerTitle = nullptr;
++  QWidget *m_drawerMasterBox = nullptr;
++  QLabel *m_drawerHelp = nullptr;
++  QLabel *m_drawerNote = nullptr;
++  QScrollArea *m_drawerScroll = nullptr;
++  QWidget *m_parts = nullptr; // dimmed while the section's master is off
++  QLabel *m_chipNotes = nullptr;
++  QLabel *m_fixStatus = nullptr;
++
++  QList<Tile> m_tiles;
++  QList<Control> m_controls;      // the side panel's
++  QList<QAbstractButton *> m_fixes;
++  ExtrasConfig::Row m_master;     // the side panel section's master (key empty: none)
++  QAbstractButton *m_masterToggle = nullptr;
++  QList<ExtrasConfig::Row> m_chipRows;
++};
+diff --git a/src/lib/gui/widgets/StatusBar.cpp b/src/lib/gui/widgets/StatusBar.cpp
+index cd22323d58..fc51a5877c 100644
+--- a/src/lib/gui/widgets/StatusBar.cpp
++++ b/src/lib/gui/widgets/StatusBar.cpp
+@@ -5,7 +5,6 @@
+  */
+ 
+ #include "StatusBar.h"
+-#include "common/Constants.h"
+ #include "common/Settings.h"
+ 
+ #include <QEvent>
+@@ -37,7 +36,7 @@ StatusBar::StatusBar(QWidget *parent)
+   m_lblSecurityIcon->setScaledContents(true);
+   insertPermanentWidget(1, m_lblSecurityIcon);
+ 
+-  m_lblStatus->setText(tr("%1 is not running").arg(kAppName));
++  m_lblStatus->setText(tr("%1 is not running").arg(tr("Sharing")));
+   insertPermanentWidget(2, m_lblStatus, 1);
+ 
+   m_btnUpdate->setVisible(false);
+@@ -67,22 +66,22 @@ void StatusBar::setStatus(ConnectionState connectionState, ProcessState processS
+     using enum ProcessState;
+     case Starting:
+       m_connectionInterval = -1;
+-      m_lblStatus->setText(tr("%1 is starting...").arg(kAppName));
++      m_lblStatus->setText(tr("%1 is starting...").arg(tr("Sharing")));
+       break;
+ 
+     case RetryPending:
+       m_connectionInterval = -1;
+-      m_lblStatus->setText(tr("%1 will retry in a moment...").arg(kAppName));
++      m_lblStatus->setText(tr("%1 will retry in a moment...").arg(tr("Sharing")));
+       break;
+ 
+     case Stopping:
+         m_connectionInterval = -1;
+-      m_lblStatus->setText(tr("%1 is stopping...").arg(kAppName));
++      m_lblStatus->setText(tr("%1 is stopping...").arg(tr("Sharing")));
+       break;
+ 
+     case Stopped:
+       m_connectionInterval = -1;
+-      m_lblStatus->setText(tr("%1 is not running").arg(kAppName));
++      m_lblStatus->setText(tr("%1 is not running").arg(tr("Sharing")));
+       break;
+ 
+     case Started: {
+@@ -92,7 +91,7 @@ void StatusBar::setStatus(ConnectionState connectionState, ProcessState processS
+         case Listening: {
+           if (isServer) {
+             setSecurityIconVisible(true);
+-            m_lblStatus->setText(tr("%1 is waiting for clients").arg(kAppName));
++            m_lblStatus->setText(tr("%1 is waiting for clients").arg(tr("Sharing")));
+           }
+           break;
+         }
+@@ -108,13 +107,13 @@ void StatusBar::setStatus(ConnectionState connectionState, ProcessState processS
+           m_connectionInterval = -1;
+           if (!isServer) {
+             m_lblStatus->setText(tr("%1 is connected as client of %2")
+-                                     .arg(kAppName, Settings::value(Settings::Client::RemoteHost).toString()));
++                                     .arg(tr("Sharing"), Settings::value(Settings::Client::RemoteHost).toString()));
+           }
+           break;
+         }
+ 
+         case Disconnected:
+-          m_lblStatus->setText(tr("%1 is disconnected").arg(kAppName));
++          m_lblStatus->setText(tr("%1 is disconnected").arg(tr("Sharing")));
+           m_connectionInterval = -1;
+           break;
+       }
+@@ -125,7 +124,7 @@ void StatusBar::setStatus(ConnectionState connectionState, ProcessState processS
+ void StatusBar::setServerClients(const QStringList &clients)
+ {
+   if (clients.isEmpty()) {
+-    m_lblStatus->setText(tr("%1 is waiting for clients").arg(kAppName));
++    m_lblStatus->setText(tr("%1 is waiting for clients").arg(tr("Sharing")));
+     m_lblStatus->setToolTip("");
+     return;
+   }
+@@ -136,7 +135,7 @@ void StatusBar::setServerClients(const QStringList &clients)
+   //: %1 is replaced by the app name
+   //: %2 will be a list of at least one client
+   //: %n will be replaced by the number of clients (n is >=1), it is not requried to be in the translation
+-  const auto text = tr("%1 is connected, with %n client(s): %2", "", clientCount).arg(kAppName, clients.join(comma));
++  const auto text = tr("%1 is connected, with %n client(s): %2", "", clientCount).arg(tr("Sharing"), clients.join(comma));
+   m_lblStatus->setText(text);
+ 
+   const auto toolTipString = clientCount == 1 ? "" : tr("Clients:\n %1").arg(clients.join(newLine));
+@@ -187,9 +186,9 @@ void StatusBar::updateTimerLabel()
+ {
+   QString text;
+   if (m_connectionInterval < 2 || !Settings::value(Settings::Client::DynamicConnectionRetry).toBool()) {
+-    text = tr("%1 is connecting...").arg(kAppName);
++    text = tr("%1 is connecting...").arg(tr("Sharing"));
+   } else {
+-    text = tr("%1 is waiting %2 seconds before the next retry").arg(kAppName, QString::number(m_connectionInterval));
++    text = tr("%1 is waiting %2 seconds before the next retry").arg(tr("Sharing"), QString::number(m_connectionInterval));
+     m_connectionInterval--;
+   }
+   m_lblStatus->setText(text);
+diff --git a/src/lib/platform/XDGPowerManager.cpp b/src/lib/platform/XDGPowerManager.cpp
+index e031dd5937..13f2323e41 100644
+--- a/src/lib/platform/XDGPowerManager.cpp
++++ b/src/lib/platform/XDGPowerManager.cpp
+@@ -79,7 +79,7 @@ bool XDGPowerManager::inhibitScreenCall(InhibitScreenServices serviceID, bool st
+     }
+ 
+     QString msg = "Sleep is manually prevented by the %1 preferences";
+-    reply = screenSaverInterface.call("Inhibit", kAppName, msg.arg(kAppName));
++    reply = screenSaverInterface.call("Inhibit", kDisplayName, msg.arg(kDisplayName));
+     if (reply.isValid())
+       cookies[serviceNum] = reply.value();
+   } else {

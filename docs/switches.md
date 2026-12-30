@@ -91,7 +91,7 @@ Made by `docs/make_switches.py`. The first column has the names used in `extras.
 | `look_tint` | Wallpaper tint | on | Bars, menus and this window take a little of the wallpaper's colour, as on a Mac. |
 | `look_shell` | Top bar and menus | on | The top bar, quick settings, the calendar, notifications and every tray menu. |
 | `look_island` | Island | on | The Island's pill and panel. |
-| `look_extras` | Extras window | on | This window (colours only). |
+| `look_extras` | Deskbond's window | on | This window (colours only). |
 | `look_apps` | App windows | off | Files, Settings and other apps go light or dark with the Appearance above (Auto too), in Ubuntu's colour nearest your accent. Off: your own theme comes back. |
 
 ## Spotlight

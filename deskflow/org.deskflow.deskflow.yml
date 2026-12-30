@@ -83,8 +83,6 @@ modules:
       - type: patch
         path: drag-handoff.patch
       - type: patch
-        path: extras-ui.patch
+        path: deskbond-ui.patch
       - type: patch
         path: reconnect-deadlock.patch
-      - type: patch
-        path: display-name.patch

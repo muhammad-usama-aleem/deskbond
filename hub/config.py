@@ -70,6 +70,32 @@ def load(path=None):
     return cfg
 
 
+def layout_side(path=None):
+    """The side the other laptop is on in Deskbond's window (Deskflow.conf), or None if that doesn't say: not two
+    computers, not next to each other, or arranged elsewhere. It wins over `peer_side`, which install.sh asked for."""
+    path = path or os.path.expanduser("~/.var/app/org.deskflow.deskflow/config/Deskflow/Deskflow.conf")
+    group, values = "", {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith("["):
+                    group = line.strip("[]")
+                elif "=" in line:
+                    key, value = line.split("=", 1)
+                    values[f"{group}/{key}"] = value.strip().strip('"')
+        columns = int(values.get("server/gridWidth", 5))
+        spots = {value: divmod(int(key.split("\\")[1]) - 1, columns) for key, value in values.items()
+                 if key.startswith("internalConfig/screens\\") and key.endswith("\\name") and value}
+    except (OSError, ValueError, IndexError, ZeroDivisionError):
+        return None
+    here = spots.pop(values.get("core/computerName", socket.gethostname()), None)
+    if here is None or len(spots) != 1 or values.get("server/externalConfig") == "true":
+        return None
+    (row, column), = spots.values()
+    return {(0, -1): "left", (0, 1): "right", (-1, 0): "top", (1, 0): "bottom"}.get((row - here[0], column - here[1]))
+
+
 def ssh(cfg, alive=15):
     """The ssh command up to the host, or None on the laptop that doesn't reach out."""
     if not cfg["ssh_host"]:

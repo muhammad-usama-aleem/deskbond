@@ -1,12 +1,12 @@
 #!/usr/bin/python3
-"""deskbond - the service behind Deskbond's Extras window, plus live captions.
+"""deskbond - the service behind Deskbond's window, plus live captions.
 
   extras.py                   the hub, on the main laptop (deskbond.service)
   extras.py --agent           the other laptop's side, started over SSH by the hub (run-agent.sh)
   extras.py captions toggle   switch live captions on or off on this laptop (a keyboard shortcut)
   extras.py clipboard show    open the clipboard history on the main laptop (Super+V, while it is on)
 
-The Extras window is a local addition to the patched Deskflow. It shows what the hub lists in
+Deskbond's window is a local addition to the patched Deskflow. It shows what the hub lists in
 extras-catalog.json (in Deskflow's config folder), saves the user's switches in extras.json next
 to it, and shows what the helpers report in
 $XDG_RUNTIME_DIR/app/org.deskflow.deskflow/extras-status/<helper>.json. Its buttons leave a
@@ -70,6 +70,7 @@ ROLE = "agent" if "--agent" in sys.argv else "cli" if sys.argv[1:2] in (["captio
 CONFIG_DIR = os.path.join(HOME, ".var/app/org.deskflow.deskflow/config/Deskflow")
 SETTINGS_FILE = os.path.join(CONFIG_DIR, "extras.json")
 CATALOG_FILE = os.path.join(CONFIG_DIR, "extras-catalog.json")
+LAYOUT_FILE = os.path.join(CONFIG_DIR, "Deskflow.conf")
 RUNTIME = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
 APP_RUNTIME = os.path.join(RUNTIME, "app/org.deskflow.deskflow")
 STATUS_FILE = os.path.join(APP_RUNTIME, "extras-status", "extras.json")
@@ -89,7 +90,10 @@ WATCHDOG_GAP = 120  # seconds at least between two restarts
 RESTART_DESKFLOW = ["systemd-run", "--user", "--collect", "--quiet", "--", "/bin/sh", "-c",
                     "pkill -TERM -u $(id -u) -x deskflow; sleep 3; pkill -KILL -u $(id -u) -x 'deskflow(-core)?'; sleep 1; "
                     "exec flatpak run --branch=stable --arch=x86_64 --command=deskflow org.deskflow.deskflow"]
-STATUS_EVERY = 10  # seconds; the Extras window calls a report older than 30 s stale
+# File drags leave at the side the other laptop is on: clipsync reads that when it starts.
+RESTART_CLIPSYNC = json.loads(os.environ.get("EXTRAS_CLIPSYNC", "null")) or [
+    "systemctl", "--user", "--no-block", "try-restart", "deskbond-clipsync.service"]
+STATUS_EVERY = 10  # seconds; Deskbond's window calls a report older than 30 s stale
 ACTION_TIMEOUT = 30  # seconds an action may run
 ACTION_MAX_AGE = 120  # seconds; older requests (say, from before a restart) are dropped
 ENGINE_IDLE = int(os.environ.get("EXTRAS_ENGINE_IDLE") or 120)  # seconds the speech engine stays
@@ -263,7 +267,7 @@ CATALOG = {
              "help": "The top bar, quick settings, the calendar, notifications and every tray menu."},
             {"key": "look_island", "label": "Island", "short": "Island", "group": "Parts", "default": True,
              "help": "The Island's pill and panel."},
-            {"key": "look_extras", "label": "Extras window", "short": "Extras window", "group": "Parts", "default": True,
+            {"key": "look_extras", "label": "Deskbond's window", "short": "Deskbond's window", "group": "Parts", "default": True,
              "help": "This window (colours only)."},
             {"key": "look_apps", "label": "App windows", "short": "App windows", "group": "Parts", "default": False,
              "help": "Files, Settings and other apps go light or dark with the Appearance above (Auto too), in Ubuntu's "
@@ -386,7 +390,7 @@ PILL_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewB
 
 
 def icon_svg(name):
-    """A symbolic icon's SVG text, for the Extras window to draw in its own colours ("" if none)."""
+    """A symbolic icon's SVG text, for Deskbond's window to draw in its own colours ("" if none)."""
     if name == "island-pill":
         return PILL_SVG
     if not name or "/" in name:
@@ -1101,6 +1105,7 @@ class Hub:
         self.results = {}  # action key -> {"text", "problem"}
         self.running = {}  # action key -> subprocess.Popen
         self.monitors = []
+        self.side = config.layout_side(LAYOUT_FILE) or CFG["peer_side"]  # what clipsync started with
         self.settings_timer = self.actions_timer = None
         self.closing = False
         self.engine = SpeechEngine(self.on_caption, self.on_engine_state)
@@ -1160,7 +1165,7 @@ class Hub:
                                 "island-all-on": self.island_all_on,
                                 "open-lights": self.open_lights}
         self.status_timer = None
-        # The desktop's accent colour, for the Extras window when the keyboard's colours aren't shown.
+        # The desktop's accent colour, for Deskbond's window when the keyboard's colours aren't shown.
         source = Gio.SettingsSchemaSource.get_default()
         self.interface = None
         if source is not None and source.lookup("org.gnome.desktop.interface", True) is not None:
@@ -1257,7 +1262,7 @@ class Hub:
     # ---- the catalog and the switches ----
     def write_catalog(self):
         if not os.path.isdir(CONFIG_DIR):
-            log(f"{CONFIG_DIR} is missing (is Deskflow installed?): no Extras window to fill")
+            log(f"{CONFIG_DIR} is missing (is Deskflow installed?): nothing to show the switches in")
             return
         if self.desktop is not None:
             self.catalog = build_catalog(self.desktop_mod.picture_rows())
@@ -1270,7 +1275,7 @@ class Hub:
         except OSError:
             pass
         if write_file(CATALOG_FILE, text):
-            log("listed the switches for the Extras window")
+            log("listed the switches for Deskbond's window")
 
     def read_settings(self):
         try:
@@ -1321,6 +1326,19 @@ class Hub:
             if self.settings_timer:
                 GLib.source_remove(self.settings_timer)
             self.settings_timer = GLib.timeout_add(200, self.settings_changed)
+        if "Deskflow.conf" in names:
+            GLib.timeout_add(200, self.layout_changed)
+
+    def layout_changed(self):
+        side = config.layout_side(LAYOUT_FILE)
+        if side and side != self.side and not self.closing:
+            log(f"the other laptop is now on the {side}: file drags follow")
+            self.side = side
+            try:
+                subprocess.Popen(RESTART_CLIPSYNC, stdin=subprocess.DEVNULL, start_new_session=True)
+            except OSError as e:
+                log(f"could not restart clipsync: {e.strerror or e}")
+        return False
 
     def write_catalog_once(self):
         self.write_catalog()
@@ -1341,7 +1359,7 @@ class Hub:
         self.desktop.apply(self.is_on, self.choice)
         try:
             self.history.apply(self.is_on("clipboard_history"), self.choice("clipboard_pick"))
-        except Exception as e:  # noqa: BLE001 - shown in the Extras window
+        except Exception as e:  # noqa: BLE001 - shown in Deskbond's window
             self.history.problem = f"{type(e).__name__}: {e}"
             log(f"clipboard history: {self.history.problem}")
         if self.lights is not None:
@@ -1352,7 +1370,7 @@ class Hub:
         if self.island is not None:
             try:
                 self.island.apply(self.is_on)
-            except Exception as e:  # noqa: BLE001 - shown in the Extras window
+            except Exception as e:  # noqa: BLE001 - shown in Deskbond's window
                 self.island.problem = f"{type(e).__name__}: {e}"
                 log(f"island: {self.island.problem}")
         for name, step in (("mac touches", lambda: self.mac.apply(self.is_on, self.choice)),
@@ -1412,7 +1430,7 @@ class Hub:
             done(False, "Deskbond's switches file is damaged or can't be saved")
 
     def set_switches(self, changes):
-        """Flip switches in extras.json, as the Extras window would (which then shows them)."""
+        """Flip switches in extras.json, as Deskbond's window would (which then shows them)."""
         self.read_settings()
         if not self.settings_ok:
             return False
@@ -1448,7 +1466,7 @@ class Hub:
         return False
 
     def status_soon(self):
-        """A feature's state changed: tell the Extras window (several changes, one write)."""
+        """A feature's state changed: tell Deskbond's window (several changes, one write)."""
         if self.status_timer is None and not self.closing:
             self.status_timer = GLib.timeout_add(100, self.status_now)
 
@@ -1472,7 +1490,7 @@ class Hub:
 
     def toggle_captions(self, machine):
         """The keyboard shortcut on one of the laptops: flip its captions switch in extras.json, as
-        the Extras window would (which then shows the change)."""
+        Deskbond's window would (which then shows the change)."""
         self.read_settings()
         if not self.settings_ok:
             self.notice(machine, "Can't switch captions: Deskbond's switches file is damaged")
@@ -1562,7 +1580,7 @@ class Hub:
         elif state == "failed":
             for machine in ("here", "peer"):
                 if self.applied[machine]:
-                    self.notice(machine, "Live captions couldn't start: see Deskbond → Extras", 6)
+                    self.notice(machine, "Live captions couldn't start: see Live captions in Deskbond", 6)
         self.write_status()
 
     def on_capture_problem(self, text):
@@ -1615,7 +1633,7 @@ class Hub:
             return self.history.show(timestamp)
         return "unknown command"
 
-    # ---- what the Extras window shows ----
+    # ---- what Deskbond's window shows ----
     def write_status(self):
         if self.closing:
             return False
@@ -1654,7 +1672,7 @@ class Hub:
         write_file(STATUS_FILE, json.dumps({"updated": time.time(), "rows": rows, "theme": theme}))
         return True
 
-    # ---- buttons in the Extras window ----
+    # ---- buttons in Deskbond's window ----
     def on_actions_dir(self, *_args):
         if self.actions_timer is None:
             self.actions_timer = GLib.timeout_add(100, self.scan_actions)

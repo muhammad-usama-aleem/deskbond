@@ -54,7 +54,7 @@ def run():
     switch(island=False, **{k: False for k in ALL}); until(lambda: state() != 1, 3)
     os.makedirs(f"{RUN}/app/org.deskflow.deskflow/extras-actions", exist_ok=True); open(f"{RUN}/app/org.deskflow.deskflow/extras-actions/island-all-on", "w").close()
     check(f"the button switches the Island and all {len(ALL)} parts on", until(lambda: state() == 1 and tabs_on() == TABS and all(isl(f"$.on('{p}')") for p in PILL), 4))
-    saved = json.load(open(SW)); check("and saves that for the Extras window", all(saved.get(k) is True for k in ["island"] + ALL))
+    saved = json.load(open(SW)); check("and saves that for Deskbond's window", all(saved.get(k) is True for k in ["island"] + ALL))
     mem0 = None
     for i in range(20):
         switch(island=False); until(lambda: state() != 1, 3); switch(island=True); until(lambda: state() == 1, 3)

@@ -12,7 +12,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Popup} from './popup.js';
 
 export const SHORTCUT = '<Super>space';
-// The switches from Deskbond's Extras window. A missing one means on (the service's defaults).
+// The switches from Deskbond's window. A missing one means on (the service's defaults).
 const SWITCHES = GLib.build_filenamev([GLib.get_home_dir(), '.var/app/org.deskflow.deskflow/config/Deskflow/extras.json']);
 const RETRY = 3000;  // ms between tries while something else holds the shortcut
 

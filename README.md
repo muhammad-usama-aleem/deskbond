@@ -18,7 +18,7 @@ desktop. Every part has its own switch, and everything that changes how your des
 |---|---|
 | **Clipboard and files** (`clipsync/`) | Copy text, pictures, files or folders on one laptop and paste them on the other. Drag files across the screen edge. A small panel shows progress. Password-manager copies are never sent. |
 | **Second screen** (`second-screen/`) | See and control the other laptop's screen in a window. |
-| **Extras** (`hub/`) | The service behind it all, and the switches in the *Extras* window. Restarts Deskflow if it hangs, and lets go of keys that got stuck on the other laptop. |
+| **The Deskbond service** (`hub/`) | Runs behind it all, and does what you switch in Deskbond's window. Restarts Deskflow if it hangs, and lets go of keys that got stuck on the other laptop. |
 | **Island** | A live pill in the top bar: music, volume, timer, charger. Point at it for a calendar, media, laptops, file shelf, timer, health, clipboard, notes and phone. |
 | **Spotlight** | <kbd>Super</kbd>+<kbd>Space</kbd> searches apps, files, settings and sums, using GNOME's own search. |
 | **Desktop widgets** | Clock, calendar, weather and batteries on the wallpaper. |
@@ -27,7 +27,9 @@ desktop. Every part has its own switch, and everything that changes how your des
 | **Live captions** | Subtitles for whatever either laptop plays, optionally translated to English. Runs on your own NVIDIA card; sound is never saved or sent out. |
 | **Phone** (`phone/`) | Calls, messages and screen of an Android phone, over adb. |
 | **Keyboard lights** (`lights-driver/`) | Colours and effects for the HP OMEN 16-wf0xxx keyboard (board 8BAB only). |
-| **Deskflow patches** (`deskflow/`) | The Extras window, dragging across the edge, a fix for a hang after sleep, and Deskbond's name on the window and tray menu. |
+| **Deskflow patches** (`deskflow/`) | Deskbond's window and tray menu, dragging across the edge, and a fix for a hang after sleep. |
+
+![Deskbond's window](docs/images/window.png)
 
 ![Desktop widgets](docs/images/widgets.png)
 
@@ -57,7 +59,7 @@ Then press <kbd>Alt</kbd>+<kbd>F2</kbd>, type `r` and press <kbd>Enter</kbd>, so
 `install.sh` needs no root. If a package is missing it tells you the `apt` command and stops. Run it again to
 update; your settings are kept. `./install.sh --help` lists its options, such as `--captions` and `--phone`.
 
-**The switches window** is part of our Deskflow build. It shows up as *Deskbond*, keeps Deskflow's settings and app ID, and takes a while to compile (4 jobs at a time, as more ran a 16 GB laptop out of memory):
+**Deskbond's window**, with mouse and keyboard sharing and all the switches, is our build of Deskflow. It keeps Deskflow's settings and app ID, and takes a while to compile (4 jobs at a time, as more ran a 16 GB laptop out of memory):
 
 ```sh
 flatpak install --user flathub org.flatpak.Builder org.kde.Sdk//6.11
@@ -89,7 +91,7 @@ its screen uses [scrcpy](https://github.com/Genymobile/scrcpy).
 |---|---|
 | `here`, `peer` | What the two laptops are called on screen. |
 | `ssh_host` | How `ssh` reaches the other laptop. Only on the laptop with the mouse and keyboard. |
-| `peer_side` | Which edge leads to it: `left`, `right`, `top` or `bottom`. Must match Deskflow's layout. |
+| `peer_side` | Which edge leads to it: `left`, `right`, `top` or `bottom`. Used only until the computers are arranged in Deskbond's window; then that counts. |
 | `city`, `latitude`, `longitude` | For the weather, sunrise and sunset. Empty: no weather, and day is 06:00 to 18:00. |
 | `hindi_as_urdu` | Captions: write speech heard as Hindi in Urdu script. |
 

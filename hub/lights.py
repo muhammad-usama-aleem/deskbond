@@ -505,7 +505,7 @@ class Lights:
         self.changed()
         return False
 
-    # ---- what the Extras window and the Lights tab show ----
+    # ---- what Deskbond's window and the Lights tab show ----
     def status(self):
         if not self.on:
             return desktop.ok()
@@ -523,7 +523,7 @@ class Lights:
         return desktop.ok("On" + {"song": ": the song's colour", "memory": ": amber, memory is nearly full", "timer": ": timer done"}.get(why, ""))
 
     def accent(self):
-        """The user's own four colours for the Extras window while the keyboard shows them, else None.
+        """The user's own four colours for Deskbond's window while the keyboard shows them, else None.
         A zone left dark borrows the brightest one; dim colours are lifted so they show on a dark window."""
         if not self.on or self.problem or not self.lit:
             return None

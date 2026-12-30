@@ -156,7 +156,7 @@ class ClipboardHistory:
             self.handler = self.clipboard.connect("owner-change", self.on_owner_change)
             try:
                 self.bind_keys()
-            except Exception as e:  # noqa: BLE001 - shown in the Extras window
+            except Exception as e:  # noqa: BLE001 - shown in Deskbond's window
                 self.problem = f"Couldn't set up Super+V: {e}"
                 self.log(f"clipboard history: {self.problem}")
             self.log("clipboard history: on")

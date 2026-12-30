@@ -858,7 +858,7 @@ EXTRAS_FILE = os.path.expanduser("~/.var/app/org.deskflow.deskflow/config/Deskfl
 
 
 def extras_on(key):
-    """A switch from Deskbond's Extras window (a local addition to the patched Deskflow).
+    """A switch from Deskbond's window (a local addition to the patched Deskflow).
     On unless it was saved as off."""
     try:
         with open(EXTRAS_FILE, encoding="utf-8") as f:
@@ -872,9 +872,9 @@ def refused(cfg, cmd, args):
     """Modes listed in the config's "disabled" (named as this laptop sees them) don't start.
     Stopping always works, so a running or half-started extra monitor can still be cleaned up.
     On the laptop that runs the SSH side (the main laptop), viewing the other screen also follows the
-    "peer_screen" switch in Deskbond's Extras window."""
+    "peer_screen" switch in Deskbond's window."""
     if cmd == "view" and cfg.get("ssh") and not extras_on("peer_screen"):
-        notify(f"{cfg['peer']} Screen is switched off", "Switch it on again in Deskbond, under Extras.")
+        notify(f"{cfg['peer']} Screen is switched off", "Switch it on again in Deskbond, under Screens.")
         return True
     if cmd not in cfg.get("disabled", []):
         return False

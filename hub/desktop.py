@@ -1,4 +1,4 @@
-"""desktop.py - the main laptop's screen and look switches in Deskbond's Extras window.
+"""desktop.py - the main laptop's screen and look switches in Deskbond's window.
 
 Loaded by the hub in extras.py (never by the other laptop's agent):
 
@@ -47,7 +47,7 @@ PICTURES = (os.environ.get("EXTRAS_PICTURES")
             or GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES)
             or os.path.join(HOME, "Pictures"))
 PICTURE_TYPES = (".jpg", ".jpeg", ".png", ".webp")
-MAX_PICTURES = 300  # choices listed in the Extras window
+MAX_PICTURES = 300  # choices listed in Deskbond's window
 DARKER = ":darker"  # night picture choice: the day picture, made darker
 NO_PICTURE = ":none"  # the only choice when the Pictures folder has none
 
@@ -148,7 +148,7 @@ def sun_times(day):
     return sunrise, sunset
 
 
-# ---- pictures for the Extras window ----
+# ---- pictures for Deskbond's window ----
 def picture_folders():
     """Pictures' "wallpapers" folders first, then Pictures itself (not Camera, Screenshots...)."""
     try:
@@ -467,7 +467,7 @@ class SmoothScreen:
             self.check(reasons)
         except GLib.Error as e:
             self.status = problem(f"Can't change the refresh rate: {e.message}")
-        except Exception as e:  # noqa: BLE001 - shown in the Extras window, the service keeps going
+        except Exception as e:  # noqa: BLE001 - shown in Deskbond's window, the service keeps going
             self.status = problem(f"Can't change the refresh rate: {e}")
         if self.status["problem"]:
             self.desktop.log(f"smooth screen: {self.status['text']}")
@@ -810,7 +810,7 @@ class RoundedCorners(AddOn):
     missing = NEEDED
 
     def install(self, done):
-        """The Extras window's button. GNOME shows its own Install / Cancel question."""
+        """Deskbond's window's button. GNOME shows its own Install / Cancel question."""
         conn = self.desktop.session
         if conn is None:
             done(False, "no session bus")

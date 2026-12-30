@@ -7,7 +7,7 @@ start)
   mkdir -p $HOME/.var/app/org.deskflow.deskflow/config/Deskflow $XDG_RUNTIME_DIR/app/org.deskflow.deskflow/extras-{status,actions}
   # Never the real other laptop, its screen, or a real alarm.
   export EXTRAS_SSH="[\"/usr/bin/python3\", \"-I\", \"$HERE/fake_agent.py\"]" EXTRAS_AGENT_COMMAND=x EXTRAS_MEMORY_EVERY=${EXTRAS_MEMORY_EVERY:-1}
-  export EXTRAS_SCREEN="[\"touch\", \"$DESK/screen-opened\"]" EXTRAS_ALARM="[\"touch\", \"$DESK/alarm-rang\"]"
+  export EXTRAS_CLIPSYNC="[\"touch\", \"$DESK/clipsync-restarted\"]" EXTRAS_SCREEN="[\"touch\", \"$DESK/screen-opened\"]" EXTRAS_ALARM="[\"touch\", \"$DESK/alarm-rang\"]"
   export EXTRAS_LIGHTS=$DESK/omen-lights; [ -d $EXTRAS_LIGHTS ] || { mkdir -p $EXTRAS_LIGHTS; echo "112233 112233 112233 112233" > $EXTRAS_LIGHTS/colors; echo 1 > $EXTRAS_LIGHTS/on; }  # never the real keyboard
   /usr/bin/python3 -I $HERE/../hub/extras.py >>$DESK/hub.log 2>&1 & echo $! > $DESK/hub.pid; echo $! >> $DESK/pids;;
 esac

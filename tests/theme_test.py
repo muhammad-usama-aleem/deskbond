@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""The Extras window's colours and icons, as the hub gives them (extras.py, lights.py). Run: theme_test.py"""
+"""Deskbond's window's colours and icons, as the hub gives them (extras.py, lights.py). Run: theme_test.py"""
 import json, os, sys, tempfile, types
 HERE = os.path.dirname(os.path.abspath(__file__)); W = tempfile.mkdtemp(prefix="theme-")
 os.environ.update(XDG_STATE_HOME=f"{W}/state", EXTRAS_LIGHTS=f"{W}/dev", XDG_RUNTIME_DIR=f"{W}/run", HOME=f"{W}/home")

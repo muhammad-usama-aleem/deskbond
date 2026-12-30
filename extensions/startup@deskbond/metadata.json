@@ -1,7 +1,7 @@
 {
   "uuid": "startup@deskbond",
   "name": "Start on the desktop (Deskbond)",
-  "description": "After logging in, shows the desktop instead of the overview, as Ubuntu's dock asks for, even when other add-ons start before the dock. Switched in Deskbond's Extras window.",
+  "description": "After logging in, shows the desktop instead of the overview, as Ubuntu's dock asks for, even when other add-ons start before the dock. Switched in Deskbond's window.",
   "shell-version": ["46"],
   "session-modes": ["user", "unlock-dialog"],
   "version": 1

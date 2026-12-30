@@ -23,7 +23,7 @@ pasting in Files copies them out of that folder. Originals are never deleted, ev
 "cut". A cached copy is removed an hour after it arrived, once it is off the clipboard.
 The latest copy on either machine always wins: it cancels any transfer still running.
 
-Copied files are only copied over once they are pasted, unless Deskbond's Extras window says to
+Copied files are only copied over once they are pasted, unless Deskbond's window says to
 send them right away (files_send). Until then the other machine's clipboard offers them with no
 content: a Ctrl+V (or Shift+Insert) there that asks for them starts the copy, and once they have
 arrived a Ctrl+V of our own pastes them, if the same window is still in front (see PasteKeys).
@@ -36,11 +36,11 @@ With --drag-edge, a drag of files that reaches that edge is carried over: see Dr
 Clipboards flagged by password managers (x-kde-passwordManagerHint) are never sent.
 Clipboard content and file names are never logged.
 
-Deskbond's Extras window (a local addition to the patched Deskflow) can switch parts of
+Deskbond's window (a local addition to the patched Deskflow) can switch parts of
 clipsync off: clipboard sync, file copy, drags and the progress panel, and picks when copied
 files are sent (files_send: "paste" or "copy"). It saves the switches
 in extras.json in Deskflow's config folder; the --peer end follows that file, applies it and
-passes it on to the remote end, and reports how things are in the Extras window's status folder.
+passes it on to the remote end, and reports how things are in Deskbond's window's status folder.
 """
 import collections
 import ctypes
@@ -110,7 +110,7 @@ RELEASE_KEYS = os.path.join(ROOT, "bin/release-stuck-keys")  # used on the remot
 PROGRESS_FILE = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "clipsync-progress.json")
 FEATURES = ("clipboard", "files", "drag", "progress_panel", "auto_unstick")
 CHOICES = {"files_send": ("paste", "copy")}  # the first value is the default
-STATUS_EVERY = 10  # seconds between reports to the Extras window, which calls a report stale after 30
+STATUS_EVERY = 10  # seconds between reports to Deskbond's window, which calls a report stale after 30
 
 
 def log(msg):
@@ -177,7 +177,7 @@ def default_features():
 
 
 def read_features(current):
-    """The switches saved by Deskbond's Extras window. A switch that was never saved is on; if
+    """The switches saved by Deskbond's window. A switch that was never saved is on; if
     the file can't be read, the switches stay as they are."""
     try:
         with open(EXTRAS_FILE, encoding="utf-8") as f:
@@ -399,7 +399,7 @@ class ProgressPanel:
         self.enabled = True
 
     def set_enabled(self, on):
-        """Switched in Deskbond's Extras window. Off: no panel at all; transfers carry on."""
+        """Switched in Deskbond's window. Off: no panel at all; transfers carry on."""
         self.enabled = on
         if not on:
             for tid in list(self.rows):
@@ -794,7 +794,7 @@ class ClipSync:
         self.closing = False
         self.panel = ProgressPanel(self.panel_cancel)
         self.progress_timer = None
-        self.features = default_features()  # switches from Deskbond's Extras window
+        self.features = default_features()  # switches from Deskbond's window
         self.announced = None  # paste mode: files copied here, for when the other side asks for them
         self.waiting = None  # paste mode: files copied over there, offered here before they are fetched
         self.auto_paste = None  # the paste that asked for the waiting files: {"token", "window", "time"}
@@ -826,7 +826,7 @@ class ClipSync:
         self.ready = True
         return False
 
-    # ---- switches from Deskbond's Extras window ----
+    # ---- switches from Deskbond's window ----
     def watch_features(self):
         """Peer end: follow extras.json, apply it here and pass it on to the remote end."""
         self.apply_features(read_features(self.features))
@@ -879,7 +879,7 @@ class ClipSync:
         self.panel.set_enabled(self.features["progress_panel"])
 
     def write_status(self):
-        """Peer end: tell Deskbond's Extras window how each switch stands."""
+        """Peer end: tell Deskbond's window how each switch stands."""
         if self.closing:
             return False
         self.follow_features()
@@ -1061,7 +1061,7 @@ class ClipSync:
                 self.transfer = None
             if ROLE == "peer":
                 # systemd starts us again soon after a lost connection; until then (and for 30 s
-                # after a real stop, when the report goes stale) the Extras window says why.
+                # after a real stop, when the report goes stale) Deskbond's window says why.
                 write_json(STATUS_FILE, {"updated": time.time(), "rows": {
                     key: {"text": f"Not connected to {PEER_NAME}", "problem": False} for key in FEATURES}})
         except Exception as e:  # noqa: BLE001 - nothing may keep us from quitting
@@ -2357,7 +2357,7 @@ class DragRelay:
         self.clear_flag()
 
     def turned_off(self):
-        """Switched off in Deskbond's Extras window: stop watching for drags to hand over. A drag
+        """Switched off in Deskbond's window: stop watching for drags to hand over. A drag
         already on its way to the other computer is allowed to finish."""
         self.watching = None
         if self.poll_id is not None:

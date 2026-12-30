@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build Deskflow 1.27.0 from Flathub's recipe plus our four patches, and with
+# Build Deskflow 1.27.0 from Flathub's recipe plus our three patches, and with
 # --install put it over the Flathub version (same app ID, so settings are kept).
 # Undo: flatpak install --user --reinstall flathub org.deskflow.deskflow
 # Needs: flatpak install --user flathub org.flatpak.Builder org.kde.Sdk//6.11

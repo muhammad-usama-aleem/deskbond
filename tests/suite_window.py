@@ -1,17 +1,19 @@
 #!/usr/bin/python3
-"""The new Extras window and tray menu of the patched Deskflow (dev build), on a hidden desktop with the
+"""Deskbond's window and tray menu of the patched Deskflow (dev build), on a hidden desktop with the
 hub: switches from the window, the file and the tray, masters, colours, keyboard, catalog trouble,
 a silent hub. Run: suite_window.py   (pictures go to $SHOTS, default /tmp/deskbond-window)"""
 import json, os, shutil, socket, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHOTS = os.environ.get("SHOTS", "/tmp/deskbond-window")
 os.makedirs(SHOTS, exist_ok=True)
+SRC = os.environ.get("DESKFLOW_SRC")  # another build than the default one
 base = dict(PATH=os.environ["PATH"], HOME=os.path.expanduser("~"), DESK_DISPLAY="91")
 out = subprocess.run([f"{HERE}/desk.sh", "start"], env=base, capture_output=True, text=True)
 if out.returncode: sys.exit(out.stdout + out.stderr)
 envtext = subprocess.run(["bash", "-c", f"source <({HERE}/desk.sh env); env -0"], env=base, capture_output=True, text=True).stdout
 os.environ.clear(); os.environ.update(dict(kv.split("=", 1) for kv in envtext.split("\0") if "=" in kv))
 os.environ["HOME_REAL"] = base["HOME"]
+if SRC: os.environ["DESKFLOW_SRC"] = SRC
 from gi.repository import Gio, GLib
 from PIL import Image
 D, HOME, RUN = os.environ["DESK"], os.environ["HOME"], os.environ["XDG_RUNTIME_DIR"]
@@ -50,12 +52,19 @@ os.makedirs(f"{HOME}/.local/state/deskbond", exist_ok=True)
 json.dump({"look": {"colors": ["6030ff"] * 4, "effect": "steady", "speed": 5, "brightness": 100}}, open(f"{HOME}/.local/state/deskbond/lights.json", "w"))
 switch(lights=True, island=True, peer_screen=True)
 hub = lambda what: subprocess.run(["bash", "-c", f"source <({HERE}/desk.sh env); {HERE}/hub.sh {what}"], env=base)
+open(f"{CONF}/Deskflow.conf", "w").write("[core]\ncoreMode=2\ncomputerName=Desktop\nport=24991\n[security]\ncheckPeerFingerprints=false\n"
+    "[gui]\nstartCoreWithGui=false\nautoHide=false\ncloseToTray=false\nenableUpdateCheck=false\nlogExpanded=true\nshownFirstConnectedMessage=true\n"
+    "shownServerFirstStartMessage=true\nwindowGeometry=@Rect(300 200 703 578)\n[internalConfig]\n"
+    + "".join(f"screens\\{i}\\name={ {7: 'Travel', 8: 'Desktop'}.get(i, '') }\n" for i in range(1, 16)) + "screens\\size=15\n"
+    + "".join(f"[computer_{n}]\nname={n}\n" + "".join(f"{k}=false\n" for k in ("halfDuplexCapsLock", "halfDuplexNumLock", "halfDuplexScrollLock", "xtestIsXineramaUnaware"))
+              + "".join(f"modifier{m}={m.lower()}\n" for m in ("Alt", "AltGr", "Ctrl", "Meta", "Shift", "Super"))
+              + "".join(f"switchCorner{c}=false\n" for c in ("BottomLeft", "BottomRight", "TopLeft", "TopRight")) + "switchCornerSize=0\n" for n in ("Travel", "Desktop")))  # as the small window before this one saved it
 hub("start")
 check("the hub lists the switches with icons", until(lambda: all("icon_svg" in s for s in json.load(open(CAT))["sections"]), 8))
 check("and sends the keyboard's colours", until(lambda: json.load(open(f"{STATUS}/extras.json"))["theme"]["zones"] == ["6030ff"] * 4, 5))
 
-E = sh(f"{HERE}/open-extras.sh")
-check("the Extras window opens from the menu bar", E.isdigit(), E)
+E = sh(f"{HERE}/open-window.sh")
+check("Deskbond's window opens", E.isdigit(), E)
 geo = dict(l.split("=") for l in sh("xdotool", "getwindowgeometry", "--shell", E).split())
 X, Y = int(geo["X"]), int(geo["Y"])
 print(f"window at {X},{Y} {geo['WIDTH']}x{geo['HEIGHT']}", flush=True)
@@ -80,13 +89,89 @@ DRAWER = (870, 150, 1220, 330)
 
 
 # Where things are, for this window size (measured from its pictures).
-TILE = lambda col, row: (167 + 260 * col, 246 + 166 * row)
-TOGGLE = {"clipboard_history": (510, 335), "lights": (770, 335), "island": (250, 500)}
+TILE = lambda col, row: (167 + 260 * col, 398 + 166 * row)
+TOGGLE = {"clipboard_history": (510, 487), "lights": (770, 487), "island": (250, 653)}
+CARD, CARD_SWITCH = (420, 170), (770, 169)
 MASTER = (1181, 170)
 CHIP = {"island_music": (1015, 296), "island_volume": (1185, 296), "island_tab_calendar": (1015, 452)}
 STRIP_L, STRIP_R = (60, 114), (1200, 114)
 def on_at(img, xy, color): return near(px(img, xy[0] - 12, xy[1]), hexrgb(color), 45)  # the fill left of the knob
 def off_at(img, xy): return near(px(img, xy[0] - 12, xy[1]), (0x77, 0x77, 0x7f), 30)  # the knob, at the left
+
+check("settings from the old small window: it opens roomy", int(geo["WIDTH"]) >= 1240 and int(geo["HEIGHT"]) >= 900, geo)
+
+# Mouse and keyboard sharing: the card on top, its settings in the side panel.
+def core(): return subprocess.run(["pgrep", "-f", "^/run/build/deskflow/bin/deskflow-core server"], capture_output=True).returncode == 0
+def saved(key): return [l.split("=", 1)[1] for l in open(f"{CONF}/Deskflow.conf").read().splitlines() if l.startswith(key + "=")]
+green = lambda img: any(near(px(img, x, y), (0x4f, 0xd1, 0x7a), 40) for x in range(400, 740, 4) for y in range(160, 220))
+img = grab("sharing"); check("sharing starts off, and its settings are in the side panel", off_at(img, CARD_SWITCH) and not core() and bright(img, DRAWER) > 40, px(img, CARD_SWITCH[0] - 12, CARD_SWITCH[1]))
+click(*CARD_SWITCH); check("the card's switch starts sharing", until(core, 8) and until(lambda: on_at(grab(), CARD_SWITCH, "6030ff"), 5))
+laptop = subprocess.Popen([sys.executable, f"{HERE}/fake_laptop.py", "Travel", "24991"], stderr=subprocess.DEVNULL)
+check("a laptop connects: the card's picture links the two in green", until(lambda: green(grab()), 6)); grab("connected")
+laptop.kill(); check("it drops off: the link goes grey", until(lambda: not green(grab()), 6))
+click(*TILE(0, 2)); click(*CARD); img = grab(); check("another tile and back: the settings are there again", bright(img, DRAWER) > 40, bright(img, DRAWER))
+click(1015, 545); check("the log button opens the log", until(lambda: saved("logExpanded") == ["true"], 3), saved("logExpanded")); grab("log")
+click(1015, 545); check("and closes it", until(lambda: saved("logExpanded") in (["false"], []), 3), saved("logExpanded"))
+sh("xdotool", "key", "F10"); time.sleep(0.6); img = grab("menu"); sh("xdotool", "key", "Escape"); time.sleep(0.3)
+check("F10 opens the menu", sum(1 for y in range(100, 280, 2) if lum(px(img, 1205, y)) != lum(px(grab(), 1205, y))) > 10)
+click(*CARD_SWITCH); check("the switch stops sharing", until(lambda: not core(), 8) and until(lambda: off_at(grab(), CARD_SWITCH), 5))
+
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+alive = lambda: subprocess.run(["pgrep", "-f", "^/run/build/deskflow/bin/deskflow"], capture_output=True).returncode == 0
+def shell(js):  # GNOME Shell on the hidden desktop moves and sizes windows reliably; xdotool's resize is often ignored
+    return bus.call_sync("org.gnome.Shell", "/org/gnome/Shell", "org.gnome.Shell", "Eval", GLib.Variant("(s)", (js,)), None, 0, 5000, None).unpack()
+WIN = 'global.get_window_actors().map(a => a.meta_window).find(w => w.get_title() === "Deskbond")'
+
+# Arranging the computers: screens that are dragged and snap to each other. Places are from the dialog's frame.
+sys.path.insert(0, f"{HERE}/../hub"); import config
+LAYOUT = f"{CONF}/Deskflow.conf"; MOVED = f"{D}/clipsync-restarted"
+SCREEN_W, SCREEN_H, MID = 219, 122, (377, 309)
+DIALOG = WIN.replace('"Deskbond"', '"Server Configuration"')
+def dialog():
+    ok, r = shell(f"(() => {{ const w = {DIALOG}; if (!w) return 0; const r = w.get_frame_rect(); return [r.x, r.y]; }})()")
+    return json.loads(r) or None if ok else None
+def names(): return {l.strip().split("=", 1)[1]: divmod(int(l.split("\\")[1]) - 1, 5)[::-1] for l in open(LAYOUT) if l.startswith("screens\\") and "\\name=" in l and l.strip()[-1] != "="}
+def arrange():
+    global DX, DY
+    click(*CARD); click(1015, 419); good = until(dialog, 5); time.sleep(0.6); DX, DY = dialog() or (0, 0); return good
+def to(x, y): sh("xdotool", "mousemove", DX + round(x), DY + round(y))
+def press(x, y): to(x, y); sh("xdotool", "click", "1"); time.sleep(0.5)
+def save(): press(693, 614); return until(lambda: not dialog(), 3)
+def cancel(): press(607, 614); return until(lambda: not dialog(), 3)
+def drag(a, b, key=None):
+    to(*a); sh("xdotool", "mousedown", "1")
+    for i in range(1, 7): to(a[0] + (b[0] - a[0]) * i / 6, a[1] + (b[1] - a[1]) * i / 6); time.sleep(0.05)
+    if key: sh("xdotool", "key", key)
+    sh("xdotool", "mouseup", "1"); time.sleep(0.4)
+def keys(*k): sh("xdotool", "key", "--delay", "80", *k); time.sleep(0.4)
+def spots(columns, rows): return [(MID[0] + (c - (columns - 1) / 2) * SCREEN_W, MID[1] + (r - (rows - 1) / 2) * SCREEN_H) for r in range(rows) for c in range(columns)]
+def amber(): img = grab(); return sum(1 for x in range(20, 500, 2) for y in range(512, 532) if near(img.getpixel((DX + x, DY + y)), (0xe5, 0xa5, 0x0a), 60)) > 15
+side = lambda: config.layout_side(LAYOUT)
+
+check("the arrangement opens", arrange()); grab("arrange"); left, right = spots(2, 1)
+check("the settings file starts with the laptop on the left", side() == "left", names())
+drag(left, right); check("dropped on this computer, the two change places", save() and until(lambda: side() == "right"), names())
+check("and file drags follow to the right side", until(lambda: os.path.exists(MOVED), 4))
+arrange(); drag(right, (left[0] + 120, 180), "Escape"); cancel(); check("Escape while dragging puts it back", side() == "right", names())
+arrange(); drag(right, (left[0] + 20, 230)); save(); check("dragged above this computer, it snaps on top", until(lambda: side() == "top"), names())
+arrange(); top, bottom = spots(1, 2); drag(top, (700, 480)); save(); check("dropped far away it still lands next to it", side() in ("right", "bottom"), names())
+before = names(); arrange(); press(*spots(2, 1)[1] if side() == "right" else spots(1, 2)[1]); keys("shift+Up"); save(); check("Shift and an arrow move it too", until(lambda: side() == "top"), names())
+arrange(); press(*top); keys("shift+Left"); press(68, 614); press(693, 614); check("Reset takes it back, and there is nothing to save", dialog() is not None); cancel(); check("so the file is unchanged", side() == "top", names())
+arrange(); press(*bottom); keys("Delete"); press(675, 555); cancel_ok = cancel(); check("this computer can't be removed", cancel_ok and set(names()) == {"Travel", "Desktop"}, names())
+arrange(); press(*top); keys("Delete"); save(); check("Delete removes the other one", until(lambda: set(names()) == {"Desktop"}), names())
+def add(name): press(80, 555); time.sleep(0.4); sh("xdotool", "type", name); time.sleep(0.2); keys("Return")
+def at(cell, all_cells):  # a cell's middle, as the dialog scales and centres them (its canvas is 700 x 387)
+    cs, rs = [c for c, _ in all_cells], [r for _, r in all_cells]; columns, rows = max(cs) - min(cs) + 1, max(rs) - min(rs) + 1
+    h = min(150, 387 / (rows + 1.2), 700 / (16 / 9) / (columns + 1.2))
+    return MID[0] + (cell[0] - (min(cs) + max(cs)) / 2) * h * 16 / 9, MID[1] + (cell[1] - (min(rs) + max(rs)) / 2) * h
+arrange(); add("Travel"); save(); check("Add computer: type a name, and it lands next to this one", until(lambda: set(names()) == {"Travel", "Desktop"} and side()), names())
+arrange(); add("Third"); grab("three"); save(); check("three computers, all saved", until(lambda: len(names()) == 3), names())
+row = names(); check("and both touch this one", all(sum(abs(p - q) for p, q in zip(row[n], row["Desktop"])) == 1 for n in ("Travel", "Third")), row)
+beyond = tuple(2 * t - d for t, d in zip(row["Travel"], row["Desktop"]))
+arrange(); drag(at(row["Third"], row.values()), at(beyond, row.values())); check("a chain of three: no warning", not amber()); save(); row = names()
+check("the third one is behind the second", sum(abs(p - q) for p, q in zip(row["Third"], row["Desktop"])) == 2 and sum(abs(p - q) for p, q in zip(row["Third"], row["Travel"])) == 1, row)
+arrange(); press(*at(row["Travel"], row.values())); keys("Delete"); grab("cut-off"); check("the middle one removed: it warns that the pointer can't get to the last", amber()); cancel()
+check("the window is still running after all that", alive())
 
 img = grab("home")
 check("tile switches show the masters: Lights and Island on, Clipboard off, in your keyboard's colour",
@@ -150,7 +235,6 @@ check("the wheel over an unclicked picker changes nothing", sw().get("captions_l
 grab("captions")
 
 # The tray menu (exported over D-Bus): one submenu per feature.
-bus = Gio.bus_get_sync(Gio.BusType.SESSION)
 def call(name, path, iface, method, args, reply=None):
     return bus.call_sync(name, path, iface, method, args, GLib.VariantType(reply) if reply else None, 0, 5000, None).unpack()
 def our_menu():
@@ -160,7 +244,7 @@ def our_menu():
         try:
             menu = call(name, path, "org.freedesktop.DBus.Properties", "Get", GLib.Variant("(ss)", ("org.kde.StatusNotifierItem", "Menu")))[0]
             layout = call(name, menu, "com.canonical.dbusmenu", "GetLayout", GLib.Variant("(iias)", (0, -1, [])))[1]
-            if "Extras" in json.dumps(layout): return name, menu, layout
+            if "Features" in json.dumps(layout): return name, menu, layout
         except GLib.Error: continue
     return None
 def kids(node): return node[2]
@@ -174,10 +258,10 @@ m = None; until(lambda: (m := our_menu()) is not None, 5); m = our_menu()
 check("the tray icon's menu is there", m is not None)
 if m:
     name, path, layout = m
-    extras = find(layout, "Extras")
+    extras = find(layout, "Features")
     labels = [label(k) for k in kids(extras) if k[1].get("type") != "separator"]
     titles = [x["title"] for x in json.load(open(CAT))["sections"]]
-    check("Extras holds one submenu per feature, then Quick fixes and the settings", labels == titles + ["Quick fixes", "Extras settings…"], labels)
+    check("Features holds one submenu per feature, then Quick fixes", labels == titles + ["Quick fixes"], labels)
     island = find(extras, "Island")
     il = [(label(k), k[1].get("toggle-state"), k[1].get("type")) for k in kids(island)]
     check("Island's submenu: its master first, a line, then its 16 parts", il[0][0] == "Island (everything)" and il[1][2] == "separator" and len(il) == 18, il[:3])
@@ -190,14 +274,14 @@ if m:
     switch(island_music=True)
     for i in range(20): switch(island_notes=bool(i % 2)); time.sleep(0.25)
     time.sleep(0.6); layout = our_menu()[2]
-    again = [label(k) for k in kids(find(layout, "Extras")) if k[1].get("type") != "separator"]
+    again = [label(k) for k in kids(find(layout, "Features")) if k[1].get("type") != "separator"]
     check("after 20 changes the menu holds the same submenus, no leftovers", again == labels, again)
     switch(island_notes=True)
 
 # A quick fix button asks the hub.
 click(*TILE(0, 0))
 for _ in range(12): sh("xdotool", "mousemove", X + 400, Y + 500, "click", "5"); time.sleep(0.05)
-time.sleep(0.6); grab("quickfix"); click(615, 711)  # Clear clipboard history, with the tiles scrolled to the end
+time.sleep(0.6); grab("quickfix"); click(615, 809)  # Clear clipboard history, with the tiles scrolled to the end
 check("a quick fix button reaches the hub", until(lambda: "action:clear-clipboard-history" in json.load(open(f"{STATUS}/extras.json"))["rows"], 4))
 for _ in range(12): sh("xdotool", "mousemove", X + 400, Y + 500, "click", "4"); time.sleep(0.05)
 time.sleep(0.6)  # back to the top, where the tiles are measured
@@ -223,10 +307,9 @@ for sec in cat["sections"]:
     if sec["title"] == "Live captions": sec["master"] = "captions_language"
 put_catalog(json.dumps(cat))
 img = grab("no-icons-bad-master")
-alive = lambda: subprocess.run(["pgrep", "-f", "^/run/build/deskflow/bin/deskflow"], capture_output=True).returncode == 0
 check("no icons, and a master that is a picker: drawn without them, no crash", alive())
 put_catalog("{oops"); img = grab("damaged-catalog")
-check("a damaged catalog: the window says there's nothing to switch, and the side panel goes", alive() and bright(img, DRAWER) == 0, bright(img, DRAWER))
+check("a damaged catalog: the window says there's nothing to switch, and the side panel goes back to sharing", alive() and bright(img, DRAWER) > 40, bright(img, DRAWER))
 old = json.loads(good)
 for sec in old["sections"]:
     for k in ("icon", "icon_svg", "master"): sec.pop(k, None)
@@ -240,9 +323,6 @@ check("the catalog deleted: still running", alive())
 put_catalog(good); img = grab("catalog-back")
 check("the catalog back: tiles and the side panel return", alive() and bright(img, DRAWER) > 40, bright(img, DRAWER))
 
-def shell(js):  # GNOME Shell on the hidden desktop moves and sizes windows reliably; xdotool's resize is often ignored
-    return bus.call_sync("org.gnome.Shell", "/org/gnome/Shell", "org.gnome.Shell", "Eval", GLib.Variant("(s)", (js,)), None, 0, 5000, None).unpack()
-WIN = 'global.get_window_actors().map(a => a.meta_window).find(w => w.get_title() === "Extras")'
 def regeo():
     global geo, X, Y
     geo = dict(l.split("=") for l in sh("xdotool", "getwindowgeometry", "--shell", E).split()); X, Y = int(geo["X"]), int(geo["Y"])

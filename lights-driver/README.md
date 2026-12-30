@@ -9,7 +9,7 @@ fans and performance modes stay with the kernel's own `hp_wmi`.
 - `driver/`: the kernel module. `try.sh` tries it without installing, `install.sh` / `uninstall.sh` (with sudo).
 - `vmtest/`: tests it in virtual machines against pretend firmwares. Needs `iasl` and a kernel image unpacked in
   `vmtest/x/`; then `build_firmware.sh` and `run.sh`.
-- Colours and effects: Deskbond → Extras → Keyboard lights, and the Island's Lights tab (`hub/lights.py`).
+- Colours and effects: Deskbond → Keyboard lights, and the Island's Lights tab (`hub/lights.py`).
 
 If the laptop ever doesn't start because of it: in the boot menu (hold Shift or tap Esc), press `e`, add
 `modprobe.blacklist=omen_lights` to the line that begins with `linux`, press Ctrl+X, then run `uninstall.sh`.

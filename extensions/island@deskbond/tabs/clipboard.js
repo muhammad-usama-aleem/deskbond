@@ -48,7 +48,7 @@ export class ClipboardTab {
 
     lost() {
         this._list.destroy_all_children();
-        this._say('The Extras service isn’t running', false);
+        this._say('The Deskbond service isn’t running', false);
     }
 
     onMessage(m) {

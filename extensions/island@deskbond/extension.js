@@ -11,7 +11,7 @@ import {Pill} from './pill.js';
 import {Players} from './players.js';
 import {Timers, accentOf} from './ui.js';
 
-// The switches from Deskbond's Extras window. A missing one means on (the service's defaults).
+// The switches from Deskbond's window. A missing one means on (the service's defaults).
 // The lights driver's folder: without it there is no Lights tab. The variable is only for tests.
 const LIGHTS = GLib.getenv('EXTRAS_LIGHTS') || '/sys/devices/platform/omen-lights';
 const SWITCHES = GLib.build_filenamev([GLib.get_home_dir(), '.var/app/org.deskflow.deskflow/config/Deskflow/extras.json']);

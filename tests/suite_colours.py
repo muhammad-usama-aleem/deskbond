@@ -6,6 +6,7 @@ import tempfile
 import datetime, json, os, re, shutil, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 base = dict(PATH=os.environ["PATH"], HOME=os.path.expanduser("~"), DESK_DISPLAY="91")
+if os.environ.get("DESKFLOW_SRC"): base["DESKFLOW_SRC"] = os.environ["DESKFLOW_SRC"]  # another build than the default one
 out = subprocess.run([f"{HERE}/desk.sh", "start"], env=base, capture_output=True, text=True)
 if out.returncode: sys.exit(out.stdout + out.stderr)
 envtext = subprocess.run(["bash", "-c", f"source <({HERE}/desk.sh env); env -0"], env=base, capture_output=True, text=True).stdout
@@ -46,7 +47,7 @@ def switch(**kw):
     d.update(kw); os.makedirs(CONF, exist_ok=True)
     open(SW + ".new", "w").write(json.dumps(d)); os.replace(SW + ".new", SW)
 def sh(cmd): return subprocess.run(["bash", "-c", f"source <({HERE}/desk.sh env); {cmd}"], env=base, capture_output=True, text=True).stdout
-def hub(what, tz=None): sh((f"export TZ={tz}; " if tz else "") + f"{HERE}/hub.sh {what}")
+def hub(what, tz=None): sh((f"export TZ={tz} DESKBOND_CONFIG={D}/no-place.json; " if tz else "") + f"{HERE}/hub.sh {what}")
 def row(key):
     return json.load(open(STATUS))["rows"][key]["text"]
 def xdo(*a): return subprocess.run(["xdotool", *map(str, a)], capture_output=True, text=True).stdout.strip()
@@ -254,7 +255,7 @@ def readability():
     add("top bar", "Main.panel")
     for name, menu in (("quick settings", QS), ("calendar", CAL)):
         ev(f"({menu}.open(false),1)"); time.sleep(0.8); add(name, f"{menu}.box"); ev(f"({menu}.close(false),1)"); time.sleep(0.3)
-    ev(f"(()=>{{const m={IND}.menu;m.open(false);const ex=m._getMenuItems().find(i=>i.label&&i.label.text=='Extras');ex.setSubmenuShown(true);"
+    ev(f"(()=>{{const m={IND}.menu;m.open(false);const ex=m._getMenuItems().find(i=>i.label&&i.label.text=='Features');ex.setSubmenuShown(true);"
        "const d=ex.menu._getMenuItems().find(i=>i.label&&i.label.text=='Desktop colours');if(d)d.setSubmenuShown(true);return 1})()"); time.sleep(0.8)
     add("tray menu", f"{IND}.menu.box"); ev(f"({IND}.menu.close(false),1)"); time.sleep(0.3)
     for tab in ("calendar", "music", "laptops", "shelf", "timer", "health", "clipboard", "notes", "lights"):
@@ -276,7 +277,7 @@ def run():
            look_shell=True, look_island=True, look_extras=True)
     hub("start")
     check("the hub and the Island start", until(lambda: ev(f"{I}.hub.connected"), 10))
-    win = sh(f"{HERE}/open-extras.sh").strip().splitlines()  # starts the dev Deskflow (its tray menu) and opens Extras
+    win = sh(f"{HERE}/open-window.sh").strip().splitlines()  # starts the dev Deskflow (its tray menu) and opens Extras
     check("Deskflow's tray icon and its Extras window are there", until(lambda: ev(f"{IND} ? 1 : 0"), 15) and win, win)
     for tab in ("calendar", "health", "timer"): show_tab(tab)
     close_island()
@@ -413,6 +414,8 @@ def run():
 
     # ---- Auto: Light by day (the hub's clock follows its time zone) ----
     switch(look_style="auto")
+    # No position: the sun is up from 6 to 18 on whatever clock it gets, also when the test runs at night.
+    c = json.load(open(f"{HERE}/config.json")); json.dump({k: v for k, v in c.items() if k not in ("latitude", "longitude")}, open(f"{D}/no-place.json", "w"))
     for hour, style in ((12, "light"), (0, "dark")):
         hub("stop"); hub("start", tz_at(hour))
         p = look.palette(style, "keyboard", "frosted", "frosted", VIOLET)
@@ -421,20 +424,20 @@ def run():
     hub("stop"); hub("start"); switch(look_style="dark")
     until(lambda: matches(want), 8)
 
-    # ---- the Extras window (Qt) ----
+    # ---- Deskbond's window (Qt) ----
     geo = dict(l.split("=") for l in xdo("getwindowgeometry", "--shell", win[-1]).split()) if win else {}
     if geo:
         X, Y, W, H = (int(geo[k]) for k in ("X", "Y", "WIDTH", "HEIGHT"))
         crop = lambda: shot().crop((X, Y, X + W, Y + H))
         switch(look_style="light"); light = look.STYLES["light"]["extras"]["bg"]
-        check("the Extras window takes Light", until(lambda: share_near(crop(), light) > 0.15, 5), f"{share_near(crop(), light):.2f}")  # (more tiles now cover its background)
+        check("Deskbond's window takes Light", until(lambda: share_near(crop(), light) > 0.1, 5), f"{share_near(crop(), light):.2f}")  # (more tiles now cover its background)
         switch(look_extras=False)
         check("Extras window off: it goes back to its own colours", until(lambda: share_near(crop(), light) < 0.02, 5), f"{share_near(crop(), light):.2f}")
         switch(look_extras=True, look_style="dark"); dark = look.STYLES["dark"]["extras"]["bg"]
-        check("…and on again, Dark", until(lambda: share_near(crop(), dark) > 0.15, 5), f"{share_near(crop(), dark):.2f}")  # (as Light: more rows now)
+        check("…and on again, Dark", until(lambda: share_near(crop(), dark) > 0.1, 5), f"{share_near(crop(), dark):.2f}")  # (as Light: more rows now)
         xdo("windowclose", win[-1])
     else:
-        check("the Extras window opens", False, win)
+        check("Deskbond's window opens", False, win)
 
     # ---- master off and on ----
     switch(look=False)

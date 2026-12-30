@@ -70,7 +70,7 @@ def our_menu():
         try:
             menu = call(name, path, "org.freedesktop.DBus.Properties", "Get", GLib.Variant("(ss)", ("org.kde.StatusNotifierItem", "Menu")))[0]
             layout = call(name, menu, "com.canonical.dbusmenu", "GetLayout", GLib.Variant("(iias)", (0, -1, [])))[1]
-            if "Extras" in json.dumps(layout): return name, menu, layout
+            if "Features" in json.dumps(layout): return name, menu, layout
         except GLib.Error: continue
 def kids(node): return node[2]
 def label(node): return node[1].get("label", "").replace("_", "")
@@ -95,10 +95,10 @@ def shell(js):  # Eval returns the value as JSON; ours is itself a JSON string
 GNOME = """(() => { const k = Object.keys(Main.panel.statusArea).find(k => k.startsWith('appindicator'));
   const row = i => [i.constructor.name, i.label ? i.label.text : '', i._ornament ?? 0, i.visible];
   const top = Main.panel.statusArea[k].menu._getMenuItems();
-  const ex = top.find(i => i.label && i.label.text == 'Extras');
+  const ex = top.find(i => i.label && i.label.text == 'Features');
   const subs = {}; for (const s of ex.menu._getMenuItems()) if (s.menu) subs[s.label.text] = s.menu._getMenuItems().map(row);
   return JSON.stringify({top: top.map(row), extras: ex.menu._getMenuItems().map(row), subs}); })()"""
-TOP = ["Start", "Restart", "Stop", "Connect", "Disconnect", "Minimize to tray", "Open Deskbond", "Quit", "Extras", ""]
+TOP = ["Start", "Restart", "Stop", "Connect", "Disconnect", "Minimize to tray", "Open Deskbond", "Quit", "Features", ""]
 OPEN = """(() => { const k = Object.keys(Main.panel.statusArea).find(k => k.startsWith('appindicator'));
   const m = Main.panel.statusArea[k].menu; m.%s(false); return JSON.stringify(m.isOpen); })()"""
 def gnome_ok():
@@ -108,7 +108,7 @@ def gnome_ok():
     g, (name, path, layout) = shell(GNOME), our_menu()
     shell(OPEN % "close")
     top_ok = all(lab in TOP and orn == 0 and (cls == "PopupSeparatorMenuItem") == (lab == "") for cls, lab, orn, vis in g["top"])
-    want = {label(s): [(label(k), k[1].get("toggle-state") == 1) for k in kids(s) if k[1].get("type") != "separator"] for s in kids(find(layout, "Extras")) if kids(s)}
+    want = {label(s): [(label(k), k[1].get("toggle-state") == 1) for k in kids(s) if k[1].get("type") != "separator"] for s in kids(find(layout, "Features")) if kids(s)}
     have = {t: [(lab, orn == 2) for cls, lab, orn, vis in rows if cls != "PopupSeparatorMenuItem"] for t, rows in g["subs"].items()}
     return top_ok and want == have, (g["top"] if not top_ok else {t: [(w, h) for w, h in zip(want[t], have.get(t, [])) if w != h] or (len(want[t]), len(have.get(t, []))) for t in want if want[t] != have.get(t)})
 
@@ -182,9 +182,9 @@ check("GNOME shows the rebuilt menu right", until(lambda: gnome_ok()[0], 4), gno
 put(CAT, good)
 check("the catalog back: the old name returns", until(lambda: find(our_menu()[2], "Tab: Notes") is not None, 3))
 os.remove(CAT)
-check("no catalog: 'Extras service not running'", until(lambda: find(our_menu()[2], "Extras service not running") is not None, 3))
+check("no catalog: 'Deskbond service not running'", until(lambda: find(our_menu()[2], "Deskbond service not running") is not None, 3))
 put(CAT, good)
-check("catalog back: the submenus return and the notice goes", until(lambda: find(our_menu()[2], "Island") is not None and find(our_menu()[2], "Extras service not running") is None, 3))
+check("catalog back: the submenus return and the notice goes", until(lambda: find(our_menu()[2], "Island") is not None and find(our_menu()[2], "Deskbond service not running") is None, 3))
 check("GNOME shows them right", until(lambda: gnome_ok()[0], 4), gnome_ok()[1])
 
 # The ids: unique, the tray's own items never shared, and few spent.

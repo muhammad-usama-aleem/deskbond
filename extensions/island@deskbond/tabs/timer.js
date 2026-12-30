@@ -62,7 +62,7 @@ export class TimerTab {
     }
 
     lost() {
-        this._about.text = 'The Extras service isn’t running. Timers come back with it.';
+        this._about.text = 'The Deskbond service isn’t running. Timers come back with it.';
     }
 
     _show() {

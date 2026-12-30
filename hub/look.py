@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Desktop colours (main laptop only), Mac-style: Dark/Light/Auto, an accent colour, frosted or clear glass and a tint
-of the wallpaper, for the top bar and menus, the Island and the Extras window. Only colours change: sizes,
-corners, shadows and the dock stay as they are. Imported by extras.py; the switches are in Deskflow's Extras
+of the wallpaper, for the top bar and menus, the Island and Deskbond's window. Only colours change: sizes,
+corners, shadows and the dock stay as they are. Imported by extras.py; the switches are in Deskbond's
 window. The top bar's styles are loaded by the small GNOME add-on look@deskbond from SHELL_CSS; the blur
 behind frosted glass is Blur my Shell's (blur-my-shell@aunetx), switched on only while something is frosted."""
 import colorsys
@@ -28,7 +28,7 @@ COLOUR_PARTS = PARTS[:3]  # the parts our own colours are for (look_apps uses Ub
 
 # Each appearance: solid surfaces (rgb, see-through is added by palette), the text on them, and translucent tints.
 # Close to the Mac's own: text is white (black) at 85% on the menu, dim text 55% (Apple's secondary grey).
-# "glass": the tint of cards and raised buttons on frosted menus; "extras": the Extras window (Qt: solid only).
+# "glass": the tint of cards and raised buttons on frosted menus; "extras": Deskbond's window (Qt: solid only).
 STYLES = {
     "dark": {
         "dark": True, "panel": (30, 30, 30), "menu": (40, 40, 40), "island": (34, 34, 36),
@@ -143,7 +143,7 @@ def min_alpha(surface, start, backdrop, tint, overlay, texts):
 
 
 def keyboard_accent(zones):
-    """The most colourful of the keyboard's zones (the Extras window's four colours), or None."""
+    """The most colourful of the keyboard's zones (Deskbond's window's four colours), or None."""
     best = None
     for zone in zones or ():
         if not isinstance(zone, str) or len(zone) != 6:
@@ -554,7 +554,7 @@ class Look:
         self.pick = "dark"  # the Appearance choice; self.shown: what Auto showed last
         self.shown = "dark"
         self.pal = None
-        self.extras = None  # the Extras window's palette while that part is on
+        self.extras = None  # Deskbond's window's palette while that part is on
         self.written = None  # the stylesheet last written
         self.blur_written = None  # the (top bar, menus) Blur my Shell was last given
         self.blur_problem = ""
@@ -605,7 +605,7 @@ class Look:
                                            else f"{type(e).__name__}: {e}")
         try:
             self.apply_blur()
-        except Exception as e:  # noqa: BLE001 - shown in the Extras window
+        except Exception as e:  # noqa: BLE001 - shown in Deskbond's window
             self.desktop.log(f"blur: {type(e).__name__}: {e}")
             self.blur_problem = str(e) if isinstance(e, (LookupError, GLib.Error)) else f"{type(e).__name__}: {e}"
 
@@ -756,7 +756,7 @@ class Look:
             self.desktop.changed()
         return False
 
-    # ---- the Extras window ----
+    # ---- Deskbond's window ----
     def status_rows(self):
         pal, rows = self.pal, {}
         if not self.on or pal is None:

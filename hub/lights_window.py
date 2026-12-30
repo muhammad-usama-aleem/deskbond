@@ -4,7 +4,7 @@ colours, effects, speed and brightness; saved looks; a look per app; and what th
 
 The deskbond service owns the keyboard (lights.py): this window only asks it, over
 $XDG_RUNTIME_DIR/deskbond-lights.sock (one JSON object per line), and shows what it reports about 8
-times a second. Started from the app grid, from Deskbond's Extras window or from the Island's Lights tab;
+times a second. Started from the app grid, from Deskbond's window or from the Island's Lights tab;
 a second start brings the open window forward."""
 import json
 import os

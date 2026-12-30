@@ -81,7 +81,7 @@ for s in STYLES:
                 ex = pal["extras"]
                 for t, sf, need in ((ex["text"], ex["surface"], 4.5), (ex["text"], ex["raised"], 4.5), (ex["dim"], ex["bg"], 3.0)):
                     if look.contrast(t, sf) < need: bad.append((s, m, wall, "extras", t, sf))
-check("text stays readable on the top bar, menus, the Island, their cards and the Extras window, frosted or solid, "
+check("text stays readable on the top bar, menus, the Island, their cards and Deskbond's window, frosted or solid, "
       "with any wallpaper tint, even over a white page", not bad, bad[:4])
 weak = []
 for s in STYLES:
@@ -170,7 +170,7 @@ for s in STYLES:
     check(f"{s}: the tint is gentle (no channel moves more than 10% of the way)",
           all(abs(a - b) <= 0.1 * 255 + 1 for a, b in zip(r_rgb, look.STYLES[s]["menu"])), r_rgb)
     ex = red["extras"]
-    check(f"{s}: the Extras window takes the tint too", ex["bg"] != look.STYLES[s]["extras"]["bg"], ex["bg"])
+    check(f"{s}: Deskbond's window takes the tint too", ex["bg"] != look.STYLES[s]["extras"]["bg"], ex["bg"])
 check("no wallpaper known: no tint", look.palette("dark", "blue", "solid", "solid", None)["tinted"] is False)
 _, t = look.tinted({"menu": (40, 40, 40)}, (255, 255, 255), [("#dfdfdf", "menu", 15.0)], 0.10)
 check("a tint that would make text harder to read than allowed is cut back (here to none)", t == 0, t)
@@ -288,7 +288,7 @@ p = look.palette("dark", "keyboard", "solid", "solid", ["000000", "330066", "202
 check("a dim keyboard colour is lifted so it shows on Dark", look.luminance(p["accent"][1:]) > look.luminance("330066") and not p["note"], p["accent"])
 p = look.palette("light", "keyboard", "solid", "solid", ["ffff00"] * 4)
 check("a pale keyboard colour is deepened so it shows on Light", look.contrast(p["accent"], "f6f6f6") >= 3, p["accent"])
-check("the palette for the Extras window is plain colours only",
+check("the palette for Deskbond's window is plain colours only",
       all(isinstance(v, (str, bool)) for v in p["extras"].values()) and set(p["extras"]) >= {"bg", "surface", "raised", "text", "dim", "line", "accent", "onAccent", "dark"})
 
 # ---- the templates change colours and nothing else ----

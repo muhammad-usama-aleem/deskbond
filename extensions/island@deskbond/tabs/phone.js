@@ -84,7 +84,7 @@ export class PhoneTab {
     _show(m) {
         this._name.text = m.name || 'Phone';
         this._dot.style = `background-color: ${m.connected ? GOOD : AWAY}; border-radius: 99px;`;
-        this._state.text = m.connected ? 'Connected' : m.problem === 'no-service' ? 'The Extras service isn’t running' : 'Not connected';
+        this._state.text = m.connected ? 'Connected' : m.problem === 'no-service' ? 'The Deskbond service isn’t running' : 'Not connected';
         const level = m.battery;
         this._battery.text = level === null || level === undefined ? '' : `${level}%${m.charging ? ' · charging' : ''}`;
         this._batteryIcon.visible = this._battery.text !== '';

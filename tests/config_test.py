@@ -18,13 +18,21 @@ for host in ("a b", "-v", "x\ny", 5, ["h"]): put({"ssh_host": host}); check(f"ne
 put({"latitude": 0, "longitude": 0}); check("0, 0 is a place", config.load()["latitude"] == 0); put({"latitude": 5}); check("half a place is none", config.load()["latitude"] is None)
 put({"ssh_host": "me@box", "peer_side": "top"}); c = config.load(); cmd = start.command(c)
 check("clipsync leaves at the peer's side and arrives opposite", cmd[cmd.index("--drag-edge") + 1] == "top" and cmd[-1].endswith("--drag-edge bottom") and cmd[-2] == "me@box", cmd)
+L = f"{W}/Deskflow.conf"
+def side(there, here=(2, 1), columns="gridWidth=5\n", extra="", more=()):
+    rows = [(here, "me"), (there, "you"), *more]
+    names = "".join(f"screens\\{r * 5 + c + 1}\\name={n}\n" for (c, r), n in rows)
+    open(L, "w").write(f"[core]\ncomputerName=me\n[internalConfig]\n{names}screens\\15\\name=\nscreens\\size=15\n[server]\n{columns}{extra}"); return config.layout_side(L)
+check("the side comes from the arrangement", [side(p) for p in ((1, 1), (3, 1), (2, 0), (2, 2))] == ["left", "right", "top", "bottom"], [side(p) for p in ((1, 1), (3, 1), (2, 0), (2, 2))])
+check("no grid width saved: 5", side((2, 0), columns="") == "top"); check("the end of one row isn't next to the start of the next", side((4, 0), here=(0, 1)) is None)
+check("apart, three computers, another file, nonsense: it doesn't say", (side((4, 1)), side((1, 1), more=[((3, 1), "third")]), side((1, 1), extra="externalConfig=true\n"), side((1, 1), columns="gridWidth=0\n"), config.layout_side(f"{W}/nothing")) == (None,) * 5)
 put({}); r = subprocess.run([sys.executable, "-I", f"{ROOT}/clipsync/start.py"], env=os.environ, capture_output=True, text=True); check("clipsync without a host says so", r.returncode and "ssh_host" in r.stderr, r)
 r = subprocess.run([sys.executable, "-I", f"{ROOT}/hub/config.py", "peer"], env=os.environ, capture_output=True, text=True); check("scripts can ask for a setting", r.stdout == "Other laptop\n", r)
 
 put({"here": 'Kim\'s "big" one', "peer": "Zoë {x}", "ssh_host": "box"})
 sys.argv = ["extras.py"]; path = f"{ROOT}/hub/extras.py"; x = types.ModuleType("extras"); x.__file__ = path; exec(compile(open(path).read(), path, "exec"), x.__dict__)
 text = json.dumps(x.build_catalog(), ensure_ascii=False)
-check("the names reach the Extras window, quotes and all", x.build_catalog()["machines"] == {"here": 'Kim\'s "big" one', "peer": "Zoë {x}"} and "Zoë {x} Screen" in text)
+check("the names reach Deskbond's window, quotes and all", x.build_catalog()["machines"] == {"here": 'Kim\'s "big" one', "peer": "Zoë {x}"} and "Zoë {x} Screen" in text)
 check("no name left to fill in, none of the old ones", not re.search(r"\{here\}|\{peer\}|OMEN|Latitude", text))
 keys = [r["key"] for s in x.build_catalog()["sections"] for r in s["rows"]]; check("no lights driver: no lights switches or button", not [k for k in keys if "lights" in k] and "open-lights" not in text)
 os.mkdir(f"{W}/none"); keys = [r["key"] for s in x.build_catalog()["sections"] for r in s["rows"]]; check("with the driver they are there", {"lights", "island_tab_lights"} <= set(keys))

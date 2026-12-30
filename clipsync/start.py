@@ -19,5 +19,6 @@ if __name__ == "__main__":
     settings = config.load()
     if not settings["ssh_host"]:
         sys.exit(f"clipsync: no ssh_host in {config.PATH}")
+    settings["peer_side"] = config.layout_side() or settings["peer_side"]
     args = command(settings)
     os.execv(args[0], args)

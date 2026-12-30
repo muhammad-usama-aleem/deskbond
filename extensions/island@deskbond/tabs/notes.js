@@ -62,7 +62,7 @@ export class NotesTab {
     }
 
     lost() {
-        this._state.text = this._dirty ? 'Not saved yet: the Extras service isn’t running' : 'The Extras service isn’t running';
+        this._state.text = this._dirty ? 'Not saved yet: the Deskbond service isn’t running' : 'The Deskbond service isn’t running';
     }
 
     _save() {
